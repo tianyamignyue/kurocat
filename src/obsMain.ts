@@ -245,6 +245,7 @@ function handleInput(p: InputEvent): void {
       }
       break;
     case 'mouseDown':
+      obsAgentCompanion.notifyRealUserInput();
       if (active3d && engine3d) engine3d.onMouseDown(p.button);
       else engine.onMouseDown(p.button);
       break;

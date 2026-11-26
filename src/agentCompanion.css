@@ -82,3 +82,13 @@
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* Pointing is a short notice, independent of the status colour and entry animation. */
+.agent-session.agent-session-pointing {
+  animation: agentPointNotice 1.1s ease-out;
+}
+
+@keyframes agentPointNotice {
+  0%, 100% { filter: brightness(1); }
+  30%, 65% { filter: brightness(1.35); box-shadow: 0 0 9px currentColor; }
+}

@@ -1,4 +1,5 @@
 import { catAudio } from './audio';
+import { POINT_DURATION_MS, type PointingTarget } from './pointingAction';
 import './agentCompanion.css';
 
 export type AgentStatusKind = 'working' | 'thinking' | 'waiting' | 'done' | 'error' | 'idle';
@@ -29,7 +30,7 @@ export interface AgentCompanionEvent {
   ts?: number;
 }
 
-export interface AgentCompanionTarget {
+export interface AgentCompanionTarget extends PointingTarget {
   onKeyDown(vk: number, repeat?: boolean): void;
   onKeyUp(vk: number): void;
   triggerCuriousDemo(duration?: number): void;
@@ -91,6 +92,14 @@ export class AgentCompanionController {
   private ttlTimer: number | null = null;
   private burstRemaining = 0;
   private lastSoundAt = 0;
+  private pendingPointRow: HTMLDivElement | null = null;
+  private pointTimer: number | null = null;
+  private pointFrame: number | null = null;
+  private highlightTimer: number | null = null;
+  private highlightedRow: HTMLDivElement | null = null;
+  private pointingTarget: AgentCompanionTarget | null = null;
+  private lastPointAt = -Infinity;
+  private pointingUntil = 0;
   private readonly agents = new Map<string, AgentState>();
   private readonly seenEvents = new Map<string, number>();
   private readonly sessionRows = new Map<string, HTMLDivElement>();
@@ -122,8 +131,8 @@ export class AgentCompanionController {
 
   /** Pause synthetic coding keystrokes briefly so the user's real keyboard/mouse always wins. */
   public notifyRealUserInput(): void {
-    if (!this.autoTyping) return;
     this.realUserInputUntil = performance.now() + 1800;
+    this.cancelPointing();
     this.releaseAllVirtualKeys();
   }
 
@@ -187,10 +196,10 @@ export class AgentCompanionController {
       expiresAt: duplicateTerminal ? previous.expiresAt : expiresAt,
     };
     this.agents.set(key, state);
-    this.renderState(previous?.status !== status ? state : undefined);
+    this.renderState(previous?.status !== status ? state : undefined, state);
   }
 
-  private renderState(changed?: AgentState): void {
+  private renderState(changed?: AgentState, updated?: AgentState): void {
     this.clearTtlTimer();
     const now = performance.now();
     const states = [...this.agents.values()].filter(s => s.expiresAt > now);
@@ -219,7 +228,7 @@ export class AgentCompanionController {
     } else {
       this.stopAutoTyping();
     }
-    this.renderSessionRows(now);
+    this.renderSessionRows(now, updated);
     if (!changed) return;
     const target = this.getTarget();
     const is3d = this.is3DTarget();
@@ -329,7 +338,7 @@ export class AgentCompanionController {
       if (!this.autoTyping) return;
 
       const now = performance.now();
-      if (this.privacyPaused || now < this.realUserInputUntil) {
+      if (this.privacyPaused || now < this.realUserInputUntil || now < this.pointingUntil) {
         this.scheduleNextVirtualKey(260);
         return;
       }
@@ -359,7 +368,7 @@ export class AgentCompanionController {
     }, delayMs);
   }
 
-  private renderSessionRows(now: number): void {
+  private renderSessionRows(now: number, updated?: AgentState): void {
     const el = this.bubbleEl;
     if (!el) return;
     const groups = new Map<string, AgentState[]>();
@@ -375,6 +384,11 @@ export class AgentCompanionController {
       done: '任务完成！', error: '任务出错了', idle: '待命中',
     };
     const rows: SessionRow[] = [];
+    const updatedEvent = updated?.event;
+    const updatedKey = updatedEvent ? JSON.stringify([
+      updatedEvent.source || 'AI', updatedEvent.sessionId || '',
+      updatedEvent.sessionId ? '' : updatedEvent.agentId || '',
+    ]) : null;
     for (const [key, states] of groups) {
       if (!states.length) continue;
       const ordered = [...states.filter(s => !s.isChild), ...states.filter(s => s.isChild)];
@@ -424,12 +438,15 @@ export class AgentCompanionController {
         row.append(main, children);
         this.sessionRows.set(item.key, row);
       }
-      row.dataset.tone = item.tone;
       const text = `${icons[item.tone]} ${item.label}：${item.detail}`;
+      const changed = row.dataset.tone !== item.tone || row.firstElementChild!.textContent !== text
+        || row.lastElementChild!.textContent !== item.children;
+      row.dataset.tone = item.tone;
       if (row.firstElementChild!.textContent !== text) row.firstElementChild!.textContent = text;
       if (row.lastElementChild!.textContent !== item.children) row.lastElementChild!.textContent = item.children;
       row.title = [text, item.children].filter(Boolean).join('\n');
       if (el.children[index] !== row) el.insertBefore(row, el.children[index] || null);
+      if (changed && item.key === updatedKey) this.queuePointAtRow(row);
     });
     if (!rows.length) {
       this.hideBubble();
@@ -438,7 +455,57 @@ export class AgentCompanionController {
     el.classList.remove('hidden');
   }
 
+  /** Agent-specific target selection; the gesture itself lives in the renderers. */
+  private queuePointAtRow(row: HTMLDivElement): void {
+    this.pendingPointRow = row;
+    if (this.pointTimer !== null || this.pointFrame !== null) return;
+    const delay = Math.max(0, this.lastPointAt + 1600 - performance.now(), this.realUserInputUntil - performance.now());
+    this.pointTimer = window.setTimeout(() => {
+      this.pointTimer = null;
+      this.pointFrame = requestAnimationFrame(() => {
+        this.pointFrame = null;
+        const targetRow = this.pendingPointRow;
+        this.pendingPointRow = null;
+        const target = this.getTarget();
+        if (this.privacyPaused || !target || !targetRow?.isConnected || this.bubbleEl?.classList.contains('hidden')) return;
+        this.releaseAllVirtualKeys();
+        this.pointingTarget?.cancelPointing();
+        this.pointingTarget = target;
+        this.lastPointAt = performance.now();
+        this.pointingUntil = this.lastPointAt + POINT_DURATION_MS;
+        target.triggerPointAt(() => {
+          if (!targetRow.isConnected || this.privacyPaused || this.bubbleEl?.classList.contains('hidden')) return null;
+          const rect = targetRow.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 ? { x: rect.left + rect.width * 0.7, y: rect.bottom } : null;
+        }, POINT_DURATION_MS);
+        this.highlightedRow?.classList.remove('agent-session-pointing');
+        if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);
+        this.highlightedRow = targetRow;
+        targetRow.classList.add('agent-session-pointing');
+        this.highlightTimer = window.setTimeout(() => {
+          targetRow.classList.remove('agent-session-pointing');
+          this.highlightedRow = null;
+          this.highlightTimer = null;
+        }, POINT_DURATION_MS);
+      });
+    }, delay);
+  }
+
+  private cancelPointing(): void {
+    if (this.pointTimer !== null) window.clearTimeout(this.pointTimer);
+    if (this.pointFrame !== null) cancelAnimationFrame(this.pointFrame);
+    if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);
+    this.pointTimer = this.pointFrame = this.highlightTimer = null;
+    this.pendingPointRow = null;
+    this.highlightedRow?.classList.remove('agent-session-pointing');
+    this.highlightedRow = null;
+    this.pointingTarget?.cancelPointing();
+    this.pointingTarget = null;
+    this.pointingUntil = 0;
+  }
+
   private hideBubble(): void {
+    this.cancelPointing();
     if (!this.bubbleEl) return;
     this.bubbleEl.classList.add('hidden');
   }
