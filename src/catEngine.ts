@@ -9,7 +9,7 @@ import {
   resolveKeyByVk,
 } from './keyboardLayout';
 import { catAudio } from './audio';
-import { PointingAction, type PointingSample, type PointTarget, type PointingPriority, type PointTargetSource } from './pointingAction';
+import { PointingAction, type PointingSample, type PointTarget, type PawGesture, type PointingPriority, type PointTargetSource } from './pointingAction';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
 
@@ -1159,13 +1159,13 @@ export class KuroCatEngine {
   }
 
   /** Reusable right-paw gesture. Coordinates are viewport CSS pixels, not keyboard units. */
-  public triggerPointAt(target: PointTargetSource, durationMs?: number, priority: PointingPriority = 'normal'): boolean {
+  public triggerPointAt(target: PointTargetSource, durationMs?: number, priority: PointingPriority = 'normal', gesture: PawGesture = 'point'): boolean {
     if (this.privacyMode || (priority === 'normal'
       && (this.heldKeys.size > 0 || this.mouseLeftDown || this.mouseRightDown || this.mouseMiddleDown))) return false;
     const now = performance.now();
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
-    this.pointing.start(target, durationMs, now, priority);
+    this.pointing.start(target, durationMs, now, priority, gesture);
     this.wakeRendering(now);
     return true;
   }
@@ -2323,7 +2323,7 @@ export class KuroCatEngine {
     const liveMouseX = this.mouseBaseX + this.mouseOffsetX;
     const liveMouseY = this.mouseBaseY + this.mouseOffsetY;
     const heldKey = this.latestHeldKeyFor(paw.side);
-    const pointing = paw.side === 'right' ? this.pointSample : null;
+    const pointing = paw.side === (this.pointSample && this.pointSample.gesture !== 'point' ? 'left' : 'right') ? this.pointSample : null;
     if (!pointing && paw.mode === 'point') paw.mode = 'idle';
 
     if (pointing) {
@@ -2333,8 +2333,8 @@ export class KuroCatEngine {
       const dy = aim.y - shoulder.y;
       const reach = Math.min(1, 118 / Math.max(1, Math.hypot(dx, dy)));
       // Raise beside the face, keeping the soft arm out of the eyes.
-      const x = dy < -35 ? Math.max(shoulder.x + 24, shoulder.x + dx * reach) : shoulder.x + dx * reach;
-      const y = shoulder.y + dy * reach;
+      const x = pointing.gesture === 'point' && dy < -35 ? Math.max(shoulder.x + 24, shoulder.x + dx * reach) : shoulder.x + dx * reach;
+      const y = shoulder.y + dy * reach + (pointing.gesture === 'point' ? 0 : 12 * (1 - paw.impactSquash * 0.12));
       const rest = this.getLiveCurledPawPos(paw, 0);
       paw.mode = 'point';
       paw.target = { x: rest.x + (x - rest.x) * pointing.weight, y: rest.y + (y - rest.y) * pointing.weight };
@@ -2401,7 +2401,7 @@ export class KuroCatEngine {
 
     // Unconditionally stable, framerate-independent tracking (ZERO Euler spring overshoot at any FPS!)
     const followRate = paw.mode === 'poke' ? 42 : paw.mode === 'mouse' ? 32 : 22;
-    const follow = 1 - Math.exp(-followRate * dt);
+    const follow = pointing && pointing.gesture !== 'point' ? 1 : 1 - Math.exp(-followRate * dt);
     paw.pos.x += (paw.target.x - paw.pos.x) * follow;
     paw.pos.y += (paw.target.y - paw.pos.y) * follow;
     paw.vel.x = 0;

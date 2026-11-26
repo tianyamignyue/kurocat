@@ -946,17 +946,25 @@ export class DaFeiYuRenderer {
     }
 
     if (layout.pointing && !layout.privacyMode) {
-      const { point, weight } = layout.pointing;
-      const dx = point.x - shR.x;
-      const dy = point.y - shR.y;
+      const { point, weight, gesture } = layout.pointing;
+      const shoulder = gesture !== 'point' ? shL : shR;
+      const dx = point.x - shoulder.x;
+      const dy = point.y - shoulder.y;
       const reach = Math.min(1, 96 / Math.max(1, Math.hypot(dx, dy)));
-      const x = dy < -30 ? Math.max(shR.x + 22, shR.x + dx * reach) : shR.x + dx * reach;
-      rTargetX += (x - rTargetX) * weight;
-      rTargetY += (shR.y + dy * reach - rTargetY) * weight;
+      const x = gesture === 'point' && dy < -30 ? Math.max(shR.x + 22, shR.x + dx * reach) : shoulder.x + dx * reach;
+      const y = shoulder.y + dy * reach;
+      if (gesture !== 'point') {
+        lTargetX += (x - lTargetX) * weight;
+        lTargetY += (y - lTargetY) * weight;
+      } else {
+        rTargetX += (x - rTargetX) * weight;
+        rTargetY += (y - rTargetY) * weight;
+      }
     }
+    const sweeping = !!layout.pointing && layout.pointing.gesture !== 'point';
     const hLerp = 1 - Math.exp(-26 * dt);
-    this.leftHand.x += (lTargetX - this.leftHand.x) * hLerp;
-    this.leftHand.y += (lTargetY - this.leftHand.y) * hLerp;
+    this.leftHand.x += (lTargetX - this.leftHand.x) * (sweeping ? 1 : hLerp);
+    this.leftHand.y += (lTargetY - this.leftHand.y) * (sweeping ? 1 : hLerp);
     this.rightHand.x += (rTargetX - this.rightHand.x) * hLerp;
     this.rightHand.y += (rTargetY - this.rightHand.y) * hLerp;
     this.leftHand.squash *= Math.exp(-14 * dt);
@@ -971,7 +979,7 @@ export class DaFeiYuRenderer {
       this.leftHand.y,
       'left',
       this.leftHand.squash,
-      mouseMode ? maxMouseReach : 72,
+      sweeping ? 96 : mouseMode ? maxMouseReach : 72,
     );
     this.drawChubbyArm(
       ctx,
@@ -981,7 +989,7 @@ export class DaFeiYuRenderer {
       this.rightHand.y,
       'right',
       this.rightHand.squash,
-      layout.pointing ? 105 : mouseMode ? 86 : 72,
+      layout.pointing?.gesture === 'point' ? 105 : mouseMode ? 86 : 72,
     );
 
     // 4) Water droplets & hearts

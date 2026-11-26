@@ -1,5 +1,5 @@
 import { catAudio } from './audio';
-import { POINT_DURATION_MS, type PointingTarget } from './pointingAction';
+import { POINT_DURATION_MS, triggerSweep, type PointingTarget } from './pointingAction';
 import './agentCompanion.css';
 import codexIcon from './assets/agents/codex.png';
 import claudeIcon from './assets/agents/claude.svg';
@@ -107,6 +107,8 @@ export class AgentCompanionController {
   private burstRemaining = 0;
   private lastSoundAt = 0;
   private readonly pendingPointKeys = new Set<string>();
+  private readonly exitKeys = new Set<string>();
+  private sweep: { key: string; animation: Animation } | null = null;
   private readonly presentedRows = new Map<string, SessionRow>();
   private pointTimer: number | null = null;
   private pointFrame: number | null = null;
@@ -432,10 +434,23 @@ export class AgentCompanionController {
     // Hold each changed row at its last presented content until its gesture can start.
     const desiredKeys = new Set(rows.map(row => row.key));
     for (const key of this.pendingPointKeys) {
-      if (!desiredKeys.has(key)) this.pendingPointKeys.delete(key);
+      if (!desiredKeys.has(key) && !this.presentedRows.has(key)) this.pendingPointKeys.delete(key);
     }
-    for (const key of this.presentedRows.keys()) {
-      if (!desiredKeys.has(key)) this.presentedRows.delete(key);
+    for (const [key, previous] of this.presentedRows) {
+      if (desiredKeys.has(key)) {
+        if (this.exitKeys.delete(key)) {
+          if (this.sweep?.key === key) this.stopSweep();
+          this.pendingPointKeys.add(key);
+        }
+        continue;
+      }
+      if (!this.exitKeys.has(key)) {
+        this.exitKeys.add(key);
+        this.pendingPointKeys.add(key);
+      }
+      // Keep the departing row in its existing slot until the wipe finishes.
+      const slot = Array.from(el.children).indexOf(this.sessionRows.get(key)!);
+      rows.splice(Math.max(0, slot), 0, previous);
     }
     for (let index = rows.length - 1; index >= 0; index--) {
       const item = rows[index];
@@ -514,7 +529,7 @@ export class AgentCompanionController {
       row.title = [item.source, `${item.label}：${item.detail}`, item.children].filter(Boolean).join('\n');
       if (el.children[index] !== row) el.insertBefore(row, el.children[index] || null);
       // Explicit creation-only animation cannot restart when a highlight ends or a row moves.
-      if (isNew && animateRows) {
+      if (isNew && animateRows && (item.key === 'notice' || item.key !== presentKey)) {
         const animation = row.animate([
           { opacity: 0, transform: 'translateY(-4px)' },
           { opacity: 1, transform: 'translateY(0)' },
@@ -575,12 +590,31 @@ export class AgentCompanionController {
         }
         this.releaseAllVirtualKeys();
         this.pointingTarget?.cancelPointing();
-        const started = target.triggerPointAt(() => {
+        const gesture = this.exitKeys.has(key) ? 'dismiss' : this.sessionRows.has(key) ? 'point' : 'reveal';
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const rowRect = () => {
           const row = this.sessionRows.get(key);
           if (!row?.isConnected || this.privacyPaused || this.bubbleEl?.classList.contains('hidden')) return null;
           const rect = row.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0 ? { x: rect.left + rect.width * 0.7, y: rect.bottom } : null;
-        }, POINT_DURATION_MS, 'notification');
+          return rect.width && rect.height ? rect : null;
+        };
+        const started = gesture === 'point' ? target.triggerPointAt(() => {
+          const rect = rowRect();
+          return rect && { x: rect.left + rect.width * 0.7, y: rect.bottom };
+        }, POINT_DURATION_MS, 'notification') : triggerSweep(target, () => {
+          const rect = rowRect();
+          if (!rect) return null;
+          const left = { x: rect.left, y: rect.bottom };
+          const right = { x: rect.right, y: rect.bottom };
+          return gesture === 'reveal' ? { from: left, to: right } : { from: right, to: left };
+        }, {
+          durationMs: POINT_DURATION_MS, priority: 'notification',
+          onProgress: progress => {
+            const row = this.sessionRows.get(key);
+            const hidden = gesture === 'reveal' ? 1 - progress : progress;
+            if (row && !reduced) row.style.clipPath = `inset(0 ${hidden * 100}% 0 0 round 12px)`;
+          },
+        });
         if (started === false) {
           // Retry as one presentation if the renderer is temporarily unavailable.
           this.queueNextPoint(200);
@@ -591,7 +625,22 @@ export class AgentCompanionController {
         this.pointingUntil = this.lastPointAt + POINT_DURATION_MS;
         this.pendingPointKeys.delete(key);
         this.renderSessionRows(this.lastPointAt, undefined, key);
-        const targetRow = this.sessionRows.get(key)!;
+        const targetRow = this.sessionRows.get(key);
+        if (!targetRow) return;
+        if (gesture !== 'point') {
+          const hidden = 'inset(0 100% 0 0 round 12px)';
+          const visible = 'inset(0 0% 0 0 round 12px)';
+          if (!reduced) targetRow.style.clipPath = gesture === 'reveal' ? hidden : visible;
+          const animation = targetRow.animate([], { duration: POINT_DURATION_MS });
+          this.sweep = { key, animation };
+          animation.onfinish = () => {
+            this.stopSweep();
+            if (gesture === 'dismiss' && this.exitKeys.delete(key)) {
+              this.presentedRows.delete(key);
+              this.renderSessionRows(performance.now());
+            }
+          };
+        }
         this.highlightedRow?.classList.remove('agent-session-pointing');
         if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);
         // Restart even when this row's previous gesture was interrupted.
@@ -607,7 +656,19 @@ export class AgentCompanionController {
     }, delay);
   }
 
+  private stopSweep(): void {
+    if (!this.sweep) return;
+    const row = this.sessionRows.get(this.sweep.key);
+    if (row) row.style.clipPath = '';
+    this.sweep.animation.onfinish = null;
+    this.sweep.animation.cancel();
+    this.sweep = null;
+  }
+
   private cancelPointing(): void {
+    this.stopSweep();
+    for (const key of this.exitKeys) this.presentedRows.delete(key);
+    this.exitKeys.clear();
     if (this.pointTimer !== null) window.clearTimeout(this.pointTimer);
     if (this.pointFrame !== null) cancelAnimationFrame(this.pointFrame);
     if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);

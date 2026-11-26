@@ -6,7 +6,7 @@ import {
   type CatSkinConfig,
 } from './catSkins';
 import type { KeyboardLayoutId } from './keyboardLayout';
-import { PointingAction, type PointingPriority, type PointTargetSource } from './pointingAction';
+import { PointingAction, type PawGesture, type PointingPriority, type PointTargetSource } from './pointingAction';
 import type { KeyboardOrientation, TailKeyMode } from './catEngine';
 import { DEFAULT_TAIL_KEY_IDS } from './catEngine';
 import { catAudio } from './audio';
@@ -1753,8 +1753,12 @@ export class KuroCatEngine3D {
     const h = Math.max(1, petHeight || (parent ? parent.clientHeight : this.canvas.clientHeight || 420));
     const size = this.renderer.getSize(new THREE.Vector2());
     // Agent headroom changes the window, not the pet viewport. setSize clears even at the same size.
-    if (size.x === w && size.y === h) return;
-    this.renderer.setSize(w, h, false);
+    const fullHeight = petHeight ? Math.max(h, window.innerHeight) : h;
+    if (size.x === w && size.y === fullHeight && this.camera.aspect === w / h) return;
+    this.renderer.setSize(w, fullHeight, false);
+    // Extend the projection above the pet without changing its scale or screen position.
+    if (fullHeight > h) this.camera.setViewOffset(w, h, 0, h - fullHeight, w, fullHeight);
+    else this.camera.clearViewOffset();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.lastCamKey = '';
@@ -2051,12 +2055,12 @@ export class KuroCatEngine3D {
   }
 
   /** Reusable right-paw gesture, using viewport CSS pixels in both renderers. */
-  public triggerPointAt(target: PointTargetSource, durationMs?: number, priority: PointingPriority = 'normal'): boolean {
+  public triggerPointAt(target: PointTargetSource, durationMs?: number, priority: PointingPriority = 'normal', gesture: PawGesture = 'point'): boolean {
     if (this.privacyMode || (priority === 'normal'
       && (this.paws.L.down || this.paws.R.down || this.leftMouseDown || this.rightMouseDown))) return false;
     this.wake('gentle');
     this.wakeAt = -100;
-    this.pointing.start(target, durationMs, performance.now(), priority);
+    this.pointing.start(target, durationMs, performance.now(), priority, gesture);
     this.wakeRendering();
     return true;
   }
@@ -2877,14 +2881,14 @@ export class KuroCatEngine3D {
     );
 
     if (pointing) {
-      this.attachLocal(this.tmpPawLocal.set(0.54, 0.78, 0.22), this.pointShoulder);
+      this.attachLocal(this.tmpPawLocal.set(pointing.gesture !== 'point' ? -0.54 : 0.54, 0.78, 0.22), this.pointShoulder);
       this.camera.getWorldDirection(this.pointNormal);
       this.pointPlane.setFromNormalAndCoplanarPoint(this.pointNormal, this.pointShoulder);
       this.raycaster.setFromCamera(this.pointNdc, this.camera);
       if (!this.raycaster.ray.intersectPlane(this.pointPlane, this.pointWorld)) this.pointWorld.copy(this.pointShoulder);
       this.pointAim.copy(this.pointWorld);
       this.pointWorld.sub(this.pointShoulder).clampLength(0, 1.10).add(this.pointShoulder);
-      if (this.pointWorld.y > this.pointShoulder.y + 0.3) {
+      if (pointing.gesture === 'point' && this.pointWorld.y > this.pointShoulder.y + 0.3) {
         this.pointWorld.x = Math.max(this.pointShoulder.x + 0.20, this.pointWorld.x);
       }
     }
@@ -2893,15 +2897,21 @@ export class KuroCatEngine3D {
     const updatePaw = (paw: PawTrack3D, isLeft: boolean) => {
       const activeForMouse = isLeft && mousing;
       const activeForKey = Boolean(paw.keyId && (paw.down || t - paw.t0 < 0.52)) && !this.asleep && !this.privacyMode;
-      const wantTuck = !isLeft && pointing ? 1 - pointWeight : !activeForMouse && !activeForKey ? 1 : 0;
+      const wantTuck = pointing && isLeft === (pointing.gesture !== 'point') ? 1 - pointWeight : !activeForMouse && !activeForKey ? 1 : 0;
       paw.tuckWeight += (wantTuck - paw.tuckWeight) * approach(wantTuck ? 6.5 : 22, dt);
 
       this.tmpPawLocal.set(paw.side * 0.24, 0.16 - this.sleepAmt * 0.06, 0.54);
       const tuckHome = this.attachLocal(this.tmpPawLocal, this.tmpV3);
 
-      if (!isLeft && pointing) {
+      if (pointing && isLeft === (pointing.gesture !== 'point')) {
         const goal = this.tmpV1.copy(tuckHome).lerp(this.pointWorld, pointWeight);
-        paw.pos.copy(paw.spring.step(goal, dt));
+        if (pointing.gesture === 'point') {
+          paw.pos.copy(paw.spring.step(goal, dt));
+        } else {
+          paw.pos.copy(goal);
+          paw.spring.x.copy(goal);
+          paw.spring.v.set(0, 0, 0);
+        }
         paw.last.copy(paw.pos);
         return;
       }
@@ -2957,7 +2967,7 @@ export class KuroCatEngine3D {
         mix(0.12, 0.02, tuck),
       );
       arm.c2.copy(arm.shoulder).lerp(arm.hand, 0.72).add(this.tmpArmOff);
-      if (arm.s > 0 && pointing) {
+      if (pointing && (arm.s < 0) === (pointing.gesture !== 'point')) {
         arm.c1.x += 0.18 * pointWeight;
         arm.c2.x += 0.12 * pointWeight;
       }
@@ -2985,11 +2995,20 @@ export class KuroCatEngine3D {
       // Reset tilt every frame so an interrupted gesture never leaves a rotated paw.
       arm.paw.rotation.x = 0;
       arm.paw.rotation.z = 0;
-      if (arm.s > 0 && pointing) {
-        this.tmpV1.copy(this.pointAim).sub(arm.hand).normalize();
+      if (pointing && (arm.s < 0) === (pointing.gesture !== 'point')) {
+        this.tmpV1.copy(this.pointAim).sub(arm.hand);
+        if (pointing.gesture === 'sweep' || this.tmpV1.lengthSq() < 1e-6) {
+          this.tmpV1.copy(this.pointAim).sub(arm.shoulder);
+        }
+        this.tmpV1.normalize();
         this.pointRotation.setFromUnitVectors(this.pawForward, this.tmpV1);
         arm.paw.quaternion.slerp(this.pointRotation, pointWeight);
         arm.paw.scale.z *= 1 + 0.16 * pointWeight;
+        if (pointing.gesture !== 'point') {
+          // Put the forward tip of the paw, rather than the mesh origin, on the wipe.
+          this.tmpV1.copy(this.pawForward).applyQuaternion(arm.paw.quaternion);
+          arm.paw.position.copy(arm.hand).addScaledVector(this.tmpV1, -arm.paw.scale.z * pointWeight);
+        }
       }
     }
 
