@@ -436,8 +436,10 @@ export class AgentCompanionController {
       }
     }
     const icons = { working: '💻', thinking: '🧠', waiting: '⏳', done: '✅', error: '❌', idle: '🐾', info: '🐾' };
+    const animateRows = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     rows.forEach((item, index) => {
       let row = this.sessionRows.get(item.key);
+      const isNew = !row;
       if (!row) {
         row = document.createElement('div');
         row.className = 'agent-session';
@@ -457,6 +459,14 @@ export class AgentCompanionController {
       if (row.lastElementChild!.textContent !== item.children) row.lastElementChild!.textContent = item.children;
       row.title = [text, item.children].filter(Boolean).join('\n');
       if (el.children[index] !== row) el.insertBefore(row, el.children[index] || null);
+      // Explicit creation-only animation cannot restart when a highlight ends or a row moves.
+      if (isNew && animateRows) {
+        const animation = row.animate([
+          { opacity: 0, transform: 'translateY(-4px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ], { duration: 180, easing: 'ease-out' });
+        animation.id = 'agent-row-enter';
+      }
       if (changed && item.key === updatedKey) this.queuePointAtRow(row);
     });
     if (!rows.length) {
@@ -464,7 +474,7 @@ export class AgentCompanionController {
       return;
     }
     el.classList.remove('hidden');
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (animateRows) {
       const moves = [...previousRects].filter(([row]) => row.isConnected).map(([row, before]) => {
         const after = row.getBoundingClientRect();
         return { row, dx: before.left - after.left, dy: before.top - after.top };

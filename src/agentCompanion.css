@@ -33,7 +33,6 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #f2f4f8;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
-  animation: agentSessionIn 0.18s ease-out;
 }
 
 .agent-session-main,
@@ -78,11 +77,6 @@
 .agent-session[data-tone='error'] {
   border-color: rgba(255, 102, 102, 0.8);
   color: #ffc5c5;
-}
-
-@keyframes agentSessionIn {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 /* Pointing is a short notice, independent of the status colour and entry animation. */
