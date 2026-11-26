@@ -38,6 +38,13 @@ html.win7-ulw-mode .tail-picker-bar {
   background: transparent;
 }
 
+/* Extra agent headroom grows the window, while the 3D viewport stays bottom-aligned. */
+#pet-canvas-3d {
+  position: fixed;
+  bottom: 0;
+  height: var(--agent-pet-height, 100vh);
+}
+
 #pet-canvas.hidden,
 #pet-canvas-3d.hidden,
 .menu-scale-row.hidden {

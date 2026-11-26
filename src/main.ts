@@ -208,6 +208,35 @@ const agentCompanion = new AgentCompanionController({
   allowSound: () => settings.soundEnabled !== false,
 });
 
+// Resize only the transparent headroom; the pet's base viewport remains unchanged.
+let requestedAgentHeight = 0;
+let appliedAgentHeight = -1;
+let resizingAgentPanel = false;
+async function syncAgentPanelHeight(): Promise<void> {
+  requestedAgentHeight = agentBubbleEl?.offsetHeight ?? 0;
+  if (resizingAgentPanel) return;
+  resizingAgentPanel = true;
+  try {
+    while (appliedAgentHeight !== requestedAgentHeight) {
+      appliedAgentHeight = requestedAgentHeight;
+      await invoke('set_agent_panel_height', { height: appliedAgentHeight });
+    }
+  } catch (error) {
+    console.warn('Unable to resize agent headroom:', error);
+  } finally {
+    resizingAgentPanel = false;
+  }
+}
+if (agentBubbleEl) new ResizeObserver(() => void syncAgentPanelHeight()).observe(agentBubbleEl);
+
+function syncAgentPetViewport(): void {
+  const baseHeight = settings.keyboardLayout === '65' ? 440 : 456;
+  const height = Math.max(isWin7Ulw ? 410 : 100, Math.round(baseHeight * settings.scale));
+  document.documentElement.style.setProperty('--agent-panel-top', 'auto');
+  document.documentElement.style.setProperty('--agent-pet-height', `${height}px`);
+  document.documentElement.style.setProperty('--agent-panel-bottom', `${height * 0.84}px`);
+}
+
 window.addEventListener('resize', () => engine3d?.resize());
 
 function bindCanvas3dListeners(el: HTMLCanvasElement): void {
@@ -587,6 +616,7 @@ function syncMenuUI(): void {
     engine.setRenderScale(settings.scale);
   }
   catAudio.setEnabled(settings.soundEnabled);
+  syncAgentPetViewport();
   activateRenderEngine();
   if (tailPickerOpen) syncTailPickerSelection();
 }

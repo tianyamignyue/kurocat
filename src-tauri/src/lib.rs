@@ -53,7 +53,43 @@ pub fn base_dimensions(layout: &str) -> (f64, f64) {
     }
 }
 
+// Session UI height is transient and must never shift the saved pet position.
+static AGENT_PANEL_HEIGHT: AtomicU64 = AtomicU64::new(0);
+
+fn agent_extra_height(pet_height: f64, panel_height: f64) -> f64 {
+    (panel_height + 8.0 - pet_height * 0.16).max(0.0).ceil()
+}
+
 pub fn window_dimensions(layout: &str, scale: f64) -> (f64, f64) {
+    let (w, h) = pet_window_dimensions(layout, scale);
+    (w, h + agent_extra_height(h, AGENT_PANEL_HEIGHT.load(Ordering::Relaxed) as f64))
+}
+
+pub(crate) fn saved_pet_y(win: &tauri::WebviewWindow, y: i32, layout: &str, scale: f64) -> i32 {
+    let sf = win.scale_factor().unwrap_or(1.0);
+    let (_, pet_h) = pet_window_dimensions(layout, scale);
+    let (_, win_h) = window_dimensions(layout, scale);
+    y + (win_h * sf).round() as i32 - (pet_h * sf).round() as i32
+}
+
+#[tauri::command]
+fn set_agent_panel_height(app: AppHandle, height: f64) -> Result<(), String> {
+    if !height.is_finite() || !(0.0..=8192.0).contains(&height) {
+        return Err("Invalid agent panel height".into());
+    }
+    let height = height.ceil() as u64;
+    if AGENT_PANEL_HEIGHT.swap(height, Ordering::Relaxed) == height { return Ok(()); }
+    let win = app.get_webview_window("main").ok_or("Missing pet window")?;
+    let (layout, scale) = {
+        let state = app.state::<AppState>();
+        let settings = state.settings.lock().unwrap();
+        (settings.keyboard_layout.clone(), settings.scale)
+    };
+    resize_window_anchored_bottom_right(&win, &layout, scale);
+    Ok(())
+}
+
+fn pet_window_dimensions(layout: &str, scale: f64) -> (f64, f64) {
     let (bw, bh) = base_dimensions(layout);
     let s = scale.clamp(0.20, 1.50);
     #[cfg(windows)]
@@ -129,7 +165,8 @@ fn resize_window_anchored_bottom_right(
             .windows_display_id
             .clone();
         if let Some(id) = preferred.as_deref() {
-            return windows_display::resize_pinned(win, id, new_w, new_h);
+            return windows_display::resize_pinned(win, id, new_w, new_h)
+                .map(|(x, y)| (x, saved_pet_y(win, y, layout, scale)));
         }
     }
     let sf = win.scale_factor().unwrap_or(1.0);
@@ -154,7 +191,7 @@ fn resize_window_anchored_bottom_right(
                     WIN7_OFFSCREEN_PARK_POS,
                 ));
             }
-            return Some((new_x, new_y));
+            return Some((new_x, saved_pet_y(win, new_y, layout, scale)));
         }
         return None;
     }
@@ -175,7 +212,7 @@ fn resize_window_anchored_bottom_right(
         if new_x != pos.x || new_y != pos.y {
             let _ = win.set_position(PhysicalPosition::new(new_x, new_y));
         }
-        return Some((new_x, new_y));
+        return Some((new_x, saved_pet_y(win, new_y, layout, scale)));
     }
     None
 }
@@ -977,6 +1014,11 @@ async fn start_pet_drag(app: AppHandle) -> bool {
         if unsafe { GetCursorPos(&mut start_pt) } == 0 {
             return false;
         }
+        let extra_h = {
+            let state = app.state::<AppState>();
+            let settings = state.settings.lock().unwrap();
+            saved_pet_y(&win, 0, &settings.keyboard_layout, settings.scale)
+        };
         let offset_x = start_pt.x - start_wx;
         let offset_y = start_pt.y - start_wy;
 
@@ -1006,14 +1048,15 @@ async fn start_pet_drag(app: AppHandle) -> bool {
                     };
                     let (nx, ny) = clamp_pet_drag_position(
                         pt.x - offset_x,
-                        pt.y - offset_y,
+                        pt.y - offset_y + extra_h,
                         win_w,
-                        win_h,
+                        win_h - extra_h,
                         v_left,
                         v_top,
                         v_w,
                         v_h,
                     );
+                    let ny = ny - extra_h;
                     if nx != last_x || ny != last_y {
                         last_x = nx;
                         last_y = ny;
@@ -1134,7 +1177,7 @@ fn save_window_pos(app: AppHandle) {
                 settings.display_id = None;
             }
             settings.x = Some(position.x);
-            settings.y = Some(position.y);
+            settings.y = Some(saved_pet_y(&win, position.y, &settings.keyboard_layout, settings.scale));
             save_settings(&settings);
             unpinned.then(|| settings.clone())
         };
@@ -1152,7 +1195,7 @@ fn save_window_pos(app: AppHandle, state: State<'_, AppState>) {
         if let Ok(pos) = win.outer_position() {
             let mut s = state.settings.lock().unwrap();
             s.x = Some(pos.x);
-            s.y = Some(pos.y);
+            s.y = Some(saved_pet_y(&win, pos.y, &s.keyboard_layout, s.scale));
             save_settings(&s);
         }
     }
@@ -1356,7 +1399,7 @@ pub fn reset_window_position(app: &AppHandle) {
         if macos_window::place(&win, settings.display_id.as_deref()) {
             if let Ok(position) = win.outer_position() {
                 settings.x = Some(position.x);
-                settings.y = Some(position.y);
+                settings.y = Some(saved_pet_y(&win, position.y, &settings.keyboard_layout, settings.scale));
                 save_settings(&settings);
             }
         }
@@ -1401,7 +1444,7 @@ pub fn reset_window_position(app: &AppHandle) {
         let state = app.state::<AppState>();
         let mut s = state.settings.lock().unwrap();
         s.x = Some(target_x);
-        s.y = Some(target_y);
+        s.y = Some(saved_pet_y(&win, target_y, &s.keyboard_layout, s.scale));
         save_settings(&s);
     }
 }
@@ -3014,6 +3057,7 @@ pub fn run() {
             win7_present_frame,
             win7_sync_overlay,
             save_window_pos,
+            set_agent_panel_height,
             reset_position,
             create_desktop_shortcut,
             get_cached_update_info,
@@ -3166,6 +3210,21 @@ mod windows_zorder_tests {
 #[cfg(test)]
 mod side_menu_layout_tests {
     use super::compute_side_menu_pos;
+
+    #[test]
+    fn agent_headroom_only_adds_space_above_the_pet() {
+        assert_eq!(super::agent_extra_height(365.0, 25.0), 0.0);
+        assert_eq!(super::agent_extra_height(365.0, 170.0), 120.0);
+        let pet_bottom = 1201.0;
+        let pet_height = 365.0;
+        for panel_height in [0.0, 25.0, 60.0, 170.0, 300.0] {
+            let extra = super::agent_extra_height(pet_height, panel_height);
+            let window_top = pet_bottom - pet_height - extra;
+            let panel_bottom = window_top + pet_height + extra - pet_height * 0.84;
+            assert!((panel_bottom - 894.4).abs() < 0.01);
+            assert!(pet_height * 0.16 + extra >= panel_height + 8.0);
+        }
+    }
 
     #[test]
     fn tkl_window_dimensions_scale_between_compact_and_full_size() {

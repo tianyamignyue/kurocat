@@ -1,7 +1,8 @@
 /* Session status stays click-through in desktop and OBS views. */
 .agent-bubble {
   position: fixed;
-  top: 6px;
+  top: var(--agent-panel-top, 6px);
+  bottom: var(--agent-panel-bottom, auto);
   left: 50%;
   transform: translateX(-50%);
   width: max-content;

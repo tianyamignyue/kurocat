@@ -1749,7 +1749,8 @@ export class KuroCatEngine3D {
   public resize(): void {
     const parent = this.canvas.parentElement;
     const w = Math.max(1, parent ? parent.clientWidth : this.canvas.clientWidth || 640);
-    const h = Math.max(1, parent ? parent.clientHeight : this.canvas.clientHeight || 420);
+    const petHeight = parseFloat(getComputedStyle(this.canvas).getPropertyValue('--agent-pet-height'));
+    const h = Math.max(1, petHeight || (parent ? parent.clientHeight : this.canvas.clientHeight || 420));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

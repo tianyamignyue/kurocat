@@ -279,7 +279,7 @@ pub fn handle_display_menu(app: &AppHandle, item_id: &str) {
         settings.display_id = preferred;
         if let Some(position) = position {
             settings.x = Some(position.x);
-            settings.y = Some(position.y);
+            settings.y = Some(crate::saved_pet_y(&window, position.y, &settings.keyboard_layout, settings.scale));
         }
         save_settings(&settings);
         settings.clone()
