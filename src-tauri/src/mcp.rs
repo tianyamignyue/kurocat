@@ -19,6 +19,8 @@ const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct AgentIdentity {
     #[serde(default, alias = "session_id", alias = "thread-id", alias = "thread_id", alias = "conversation_id", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    #[serde(default, alias = "session_name", alias = "sessionTitle", alias = "session_title", alias = "thread_name", skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<String>,
     #[serde(default, alias = "agent_id", skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(default, alias = "parent_agent_id", skip_serializing_if = "Option::is_none")]
@@ -830,6 +832,7 @@ fn tool_definitions() -> Value {
                     "text": { "type": "string", "description": "Short status text shown in the floating pill bubble (<=72 chars), e.g. '正在修复登录 Bug…' or '构建通过！'" },
                     "source": { "type": "string", "description": "Optional agent badge name, e.g. '豆包工作版', 'WorkBuddy', 'DeepSeek', 'Codex', '千问', 'Antigravity', 'Claude'" },
                     "sessionId": { "type": "string", "description": "Stable conversation/session ID. Send the same ID on every update to isolate concurrent sessions." },
+                    "sessionName": { "type": "string", "description": "Human-readable conversation name displayed beside the agent icon. Codex names are resolved locally when omitted." },
                     "agentId": { "type": "string", "description": "Stable agent ID within the session. Omit for the main agent; use a distinct ID for each child." },
                     "parentAgentId": { "type": "string", "description": "Parent agent ID for child agents; child completion does not celebrate the whole task." },
                     "eventId": { "type": "string", "description": "Optional unique event ID for duplicate suppression." },
@@ -1266,7 +1269,10 @@ pub fn start_http_mcp_server<F, G>(
     G: Fn(AgentCompanionEvent) + Send + Sync + 'static,
 {
     let on_change = Arc::new(on_change);
-    let on_agent_event = Arc::new(on_agent_event);
+    let on_agent_event = Arc::new(move |mut ev: AgentCompanionEvent| {
+        crate::agent_session::enrich_session_name(&mut ev);
+        on_agent_event(ev);
+    });
     std::thread::spawn(move || {
         let addr = format!("127.0.0.1:{}", port);
         let Ok(listener) = TcpListener::bind(&addr) else {

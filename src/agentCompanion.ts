@@ -1,6 +1,9 @@
 import { catAudio } from './audio';
 import { POINT_DURATION_MS, type PointingTarget } from './pointingAction';
 import './agentCompanion.css';
+import codexIcon from './assets/agents/codex.png';
+import claudeIcon from './assets/agents/claude.svg';
+import deepseekIcon from './assets/agents/deepseek.svg';
 
 export type AgentStatusKind = 'working' | 'thinking' | 'waiting' | 'done' | 'error' | 'idle';
 export type AgentActionKind =
@@ -18,6 +21,7 @@ export interface AgentCompanionEvent {
   action?: AgentActionKind | string;
   source?: string;
   sessionId?: string;
+  sessionName?: string;
   agentId?: string;
   parentAgentId?: string;
   eventId?: string;
@@ -65,10 +69,20 @@ interface AgentState {
 
 interface SessionRow {
   key: string;
+  source: string;
   label: string;
   detail: string;
   children: string;
   tone: AgentStatusKind | 'info';
+}
+
+function agentIcon(source: string): string | null {
+  // CLI suffixes describe the client, not a separate agent brand.
+  const brand = source.replace(/(?:[ _-]*(?:cli|console|terminal))$/i, '').trim();
+  if (/\bcodex\b/i.test(brand)) return codexIcon;
+  if (/\bclaude\b/i.test(brand)) return claudeIcon;
+  if (/\bdeepseek\b/i.test(brand)) return deepseekIcon;
+  return null;
 }
 
 // A quiet command is still running. This lease is independent of notification TTLs.
@@ -191,7 +205,7 @@ export class AgentCompanionController {
       : now + (status === 'idle' && !ev.text ? 0 : Math.max(1200, Math.min(300_000,
         ev.ttlMs ?? (status === 'error' ? 8500 : status === 'idle' ? 3200 : 6500))));
     const state: AgentState = {
-      event: ev, status, receivedAt: now,
+      event: { ...ev, sessionName: ev.sessionName?.trim() || previous?.event.sessionName }, status, receivedAt: now,
       isChild: Boolean(ev.parentAgentId || ev.lifecycle?.startsWith('subagent_') || previous?.isChild),
       expiresAt: duplicateTerminal ? previous.expiresAt : expiresAt,
     };
@@ -407,7 +421,9 @@ export class AgentCompanionController {
       ].filter(([count]) => count).map(([count, label]) => `${count} 个${label}`);
       rows.push({
         key,
-        label: `${ev.source || 'AI'}${identity ? ` · ${identity.slice(-6)}` : ''}`,
+        source: ev.source || 'AI',
+        label: ordered.find(s => !s.isChild && s.event.sessionName)?.event.sessionName
+          || ev.sessionName || (identity ? `会话 · ${identity.slice(-6)}` : '未命名会话'),
         detail: `${selected.isChild ? '子任务：' : ''}${ev.text || defaults[selected.status]}`,
         children: counts.length ? `子任务 · ${counts.join(' · ')}` : '',
         tone: selected.status === 'idle' ? 'info' : selected.status,
@@ -424,7 +440,7 @@ export class AgentCompanionController {
     for (let index = rows.length - 1; index >= 0; index--) {
       const item = rows[index];
       const previous = this.presentedRows.get(item.key);
-      const changed = !previous || previous.tone !== item.tone || previous.label !== item.label
+      const changed = !previous || previous.tone !== item.tone || previous.label !== item.label || previous.source !== item.source
         || previous.detail !== item.detail || previous.children !== item.children;
       if (item.key !== presentKey && changed && item.key === updatedKey) {
         this.pendingPointKeys.add(item.key);
@@ -440,7 +456,8 @@ export class AgentCompanionController {
     // Keep each group's existing session order; only completed sessions move above active ones.
     rows.sort((a, b) => Number(b.tone === 'done') - Number(a.tone === 'done'));
     if (this.notice) {
-      rows.push({ key: 'notice', label: this.notice.event.source || 'AI',
+      rows.push({ key: 'notice', source: this.notice.event.source || 'AI',
+        label: this.notice.event.sessionName || '通知',
         detail: this.notice.event.text!, children: '', tone: 'info' });
     }
     // FLIP from the current visual position, including any in-flight reorder animation.
@@ -456,7 +473,6 @@ export class AgentCompanionController {
         this.sessionRows.delete(key);
       }
     }
-    const icons = { working: '💻', thinking: '🧠', waiting: '⏳', done: '✅', error: '❌', idle: '🐾', info: '🐾' };
     const animateRows = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     rows.forEach((item, index) => {
       let row = this.sessionRows.get(item.key);
@@ -467,16 +483,35 @@ export class AgentCompanionController {
         row.dataset.session = item.key;
         const main = document.createElement('div');
         main.className = 'agent-session-main';
+        const icon = document.createElement('span');
+        icon.className = 'agent-source-icon';
+        icon.setAttribute('role', 'img');
+        const name = document.createElement('span');
+        name.className = 'agent-session-name';
+        const separator = document.createElement('span');
+        separator.textContent = ' · ';
+        separator.setAttribute('aria-hidden', 'true');
+        const detail = document.createElement('span');
+        detail.className = 'agent-session-detail';
+        main.append(icon, name, separator, detail);
         const children = document.createElement('div');
         children.className = 'agent-session-children';
         row.append(main, children);
         this.sessionRows.set(item.key, row);
       }
-      const text = `${icons[item.tone]} ${item.label}：${item.detail}`;
+      const main = row.firstElementChild!;
+      const icon = main.children[0] as HTMLSpanElement;
+      const iconUrl = agentIcon(item.source);
       row.dataset.tone = item.tone;
-      if (row.firstElementChild!.textContent !== text) row.firstElementChild!.textContent = text;
+      icon.classList.toggle('agent-source-logo', Boolean(iconUrl) && iconUrl !== codexIcon);
+      icon.classList.toggle('agent-source-app-icon', iconUrl === codexIcon);
+      icon.style.setProperty('--agent-icon', iconUrl ? `url("${iconUrl}")` : 'none');
+      icon.textContent = iconUrl ? '' : '💻';
+      icon.setAttribute('aria-label', item.source);
+      if (main.children[1].textContent !== item.label) main.children[1].textContent = item.label;
+      if (main.children[3].textContent !== item.detail) main.children[3].textContent = item.detail;
       if (row.lastElementChild!.textContent !== item.children) row.lastElementChild!.textContent = item.children;
-      row.title = [text, item.children].filter(Boolean).join('\n');
+      row.title = [item.source, `${item.label}：${item.detail}`, item.children].filter(Boolean).join('\n');
       if (el.children[index] !== row) el.insertBefore(row, el.children[index] || null);
       // Explicit creation-only animation cannot restart when a highlight ends or a row moves.
       if (isNew && animateRows) {

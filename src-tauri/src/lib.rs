@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod agent_session;
 mod cats;
 mod config;
 mod game_detect;

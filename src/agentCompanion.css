@@ -35,11 +35,46 @@
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
 }
 
-.agent-session-main,
+.agent-session-name,
+.agent-session-detail,
 .agent-session-children {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.agent-session-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.agent-source-icon {
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  line-height: 15px;
+}
+
+.agent-source-app-icon {
+  background: var(--agent-icon) center / contain no-repeat;
+}
+
+.agent-source-logo {
+  background: currentColor;
+  mask: var(--agent-icon) center / contain no-repeat;
+  -webkit-mask: var(--agent-icon) center / contain no-repeat;
+}
+
+.agent-session-name {
+  flex: 0 1 auto;
+  max-width: 48%;
+}
+
+.agent-session-detail {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .agent-session-children {
