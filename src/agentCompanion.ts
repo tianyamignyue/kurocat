@@ -132,8 +132,11 @@ export class AgentCompanionController {
   /** Pause synthetic coding keystrokes briefly so the user's real keyboard/mouse always wins. */
   public notifyRealUserInput(): void {
     this.realUserInputUntil = performance.now() + 1800;
+    const pendingRow = this.pendingPointRow || this.highlightedRow;
     this.cancelPointing();
     this.releaseAllVirtualKeys();
+    // Real input interrupts the paw, but must not discard a new task's notice.
+    if (pendingRow?.isConnected) this.queuePointAtRow(pendingRow);
   }
 
   public handleEvent(ev: AgentCompanionEvent): void {
@@ -486,10 +489,10 @@ export class AgentCompanionController {
   }
 
   /** Agent-specific target selection; the gesture itself lives in the renderers. */
-  private queuePointAtRow(row: HTMLDivElement): void {
+  private queuePointAtRow(row: HTMLDivElement, minDelayMs = 0): void {
     this.pendingPointRow = row;
     if (this.pointTimer !== null || this.pointFrame !== null) return;
-    const delay = Math.max(0, this.lastPointAt + 1600 - performance.now(), this.realUserInputUntil - performance.now());
+    const delay = Math.max(minDelayMs, this.lastPointAt + 1600 - performance.now(), this.realUserInputUntil - performance.now());
     this.pointTimer = window.setTimeout(() => {
       this.pointTimer = null;
       this.pointFrame = requestAnimationFrame(() => {
@@ -500,14 +503,19 @@ export class AgentCompanionController {
         if (this.privacyPaused || !target || !targetRow?.isConnected || this.bubbleEl?.classList.contains('hidden')) return;
         this.releaseAllVirtualKeys();
         this.pointingTarget?.cancelPointing();
-        this.pointingTarget = target;
-        this.lastPointAt = performance.now();
-        this.pointingUntil = this.lastPointAt + POINT_DURATION_MS;
-        target.triggerPointAt(() => {
+        const started = target.triggerPointAt(() => {
           if (!targetRow.isConnected || this.privacyPaused || this.bubbleEl?.classList.contains('hidden')) return null;
           const rect = targetRow.getBoundingClientRect();
           return rect.width > 0 && rect.height > 0 ? { x: rect.left + rect.width * 0.7, y: rect.bottom } : null;
         }, POINT_DURATION_MS);
+        if (started === false) {
+          // A held mouse button/modifier may outlast the input cooldown. Retry after release.
+          this.queuePointAtRow(targetRow, 200);
+          return;
+        }
+        this.pointingTarget = target;
+        this.lastPointAt = performance.now();
+        this.pointingUntil = this.lastPointAt + POINT_DURATION_MS;
         this.highlightedRow?.classList.remove('agent-session-pointing');
         if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);
         this.highlightedRow = targetRow;

@@ -1159,13 +1159,14 @@ export class KuroCatEngine {
   }
 
   /** Reusable right-paw gesture. Coordinates are viewport CSS pixels, not keyboard units. */
-  public triggerPointAt(target: PointTargetSource, durationMs?: number): void {
-    if (this.privacyMode || this.heldKeys.size > 0 || this.mouseLeftDown || this.mouseRightDown || this.mouseMiddleDown) return;
+  public triggerPointAt(target: PointTargetSource, durationMs?: number): boolean {
+    if (this.privacyMode || this.heldKeys.size > 0 || this.mouseLeftDown || this.mouseRightDown || this.mouseMiddleDown) return false;
     const now = performance.now();
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
     this.pointing.start(target, durationMs, now);
     this.wakeRendering(now);
+    return true;
   }
 
   public cancelPointing(): void {

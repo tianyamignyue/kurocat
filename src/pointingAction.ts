@@ -4,7 +4,7 @@ export type PointTargetSource = PointTarget | (() => PointTarget | null);
 export interface PointingSample { point: PointTarget; weight: number }
 
 export interface PointingTarget {
-  triggerPointAt(target: PointTargetSource, durationMs?: number): void;
+  triggerPointAt(target: PointTargetSource, durationMs?: number): boolean;
   cancelPointing(): void;
 }
 

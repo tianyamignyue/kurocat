@@ -2051,12 +2051,13 @@ export class KuroCatEngine3D {
   }
 
   /** Reusable right-paw gesture, using viewport CSS pixels in both renderers. */
-  public triggerPointAt(target: PointTargetSource, durationMs?: number): void {
-    if (this.privacyMode || this.paws.L.down || this.paws.R.down || this.leftMouseDown || this.rightMouseDown) return;
+  public triggerPointAt(target: PointTargetSource, durationMs?: number): boolean {
+    if (this.privacyMode || this.paws.L.down || this.paws.R.down || this.leftMouseDown || this.rightMouseDown) return false;
     this.wake('gentle');
     this.wakeAt = -100;
     this.pointing.start(target, durationMs);
     this.wakeRendering();
+    return true;
   }
 
   public cancelPointing(): void { this.pointing.cancel(); }
