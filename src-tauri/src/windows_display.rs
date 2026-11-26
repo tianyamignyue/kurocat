@@ -150,8 +150,7 @@ fn apply(window: &WebviewWindow, target: Placement) -> tauri::Result<()> {
             window.set_position(target.position)?;
         }
     } else {
-        window.set_position(target.position)?;
-        window.set_size(target.size)?;
+        crate::win_set_bounds(window, target.position, target.size)?;
     }
     Ok(())
 }
