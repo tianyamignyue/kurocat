@@ -97,10 +97,10 @@ pub fn default_keyboard_layout() -> String {
 }
 
 pub fn normalize_keyboard_layout(raw: &str) -> String {
-    if raw.trim() == "108" {
-        "108".to_string()
-    } else {
-        "65".to_string()
+    match raw.trim() {
+        "87" => "87".to_string(),
+        "108" => "108".to_string(),
+        _ => "65".to_string(),
     }
 }
 
@@ -516,6 +516,29 @@ pub fn create_desktop_shortcut() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_layout_accepts_tkl_and_preserves_legacy_fallback() {
+        for layout in ["65", "87", "108"] {
+            assert_eq!(normalize_keyboard_layout(layout), layout);
+        }
+        assert_eq!(normalize_keyboard_layout(" 87 "), "87");
+        assert_eq!(normalize_keyboard_layout("invalid"), "65");
+    }
+
+    #[test]
+    fn tkl_settings_round_trip_without_losing_tail_keys() {
+        let mut settings = AppSettings::default();
+        settings.keyboard_layout = normalize_keyboard_layout("87");
+        settings.tail_key_mode = "custom".to_string();
+        settings.tail_key_ids = vec!["up".to_string(), "home".to_string(), "f12".to_string()];
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["keyboardLayout"], "87");
+        let restored: AppSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.keyboard_layout, "87");
+        assert_eq!(restored.tail_key_ids, settings.tail_key_ids);
+    }
+
 
     #[test]
     fn tail_key_mode_normalizes_safely() {

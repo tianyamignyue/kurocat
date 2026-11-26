@@ -829,16 +829,16 @@ export class KeyboardAndMouse3D {
     this.mouseLabelLMat.needsUpdate = true;
     this.mouseLabelRMat.needsUpdate = true;
 
-    const U = is108 ? 0.122 : 0.150;
+    const U = is108 ? 0.122 : layoutId === '87' ? 0.132 : 0.150;
     const CAP = U * 0.87;
     const W = layout.totalUnits * U + 0.14;
     const D = layout.totalRows * U + 0.14;
     this.boardWidth = W;
     this.boardH = 0.112;
-    this.capH = is108 ? 0.048 : 0.056;
+    this.capH = layoutId === '65' ? 0.056 : 0.048;
 
     this.boardGroup.position.set(0.24, 0.015, 1.08);
-    this.mouseHome.set(is108 ? -1.46 : -1.16, 0.015, 0.96);
+    this.mouseHome.set(is108 ? -1.46 : layoutId === '87' ? -1.30 : -1.16, 0.015, 0.96);
 
     // Soft grounded desk shadow under keyboard
     const kbShadowGeo = new THREE.PlaneGeometry(W * 1.18, D * 1.38);

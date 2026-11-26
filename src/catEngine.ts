@@ -1,6 +1,7 @@
 import {
   KEYBOARD_KEYS_65,
   KEYBOARD_KEYS_108,
+  normalizeKeyboardLayout,
   getKeyboardLayout,
   type KeySpec,
   type KeyboardLayoutId,
@@ -466,10 +467,10 @@ export class KuroCatEngine {
 
     const layout = getKeyboardLayout(this.keyboardLayout);
     const isCatFacing = this.keyboardOrientation === 'cat';
-    const is108 = this.keyboardLayout === '108';
+    const hasFunctionRow = this.keyboardLayout !== '65';
     const rowH = innerH / layout.totalRows;
     const unitW = innerW / layout.totalUnits;
-    const gap = is108 ? 0.85 : 0.9;
+    const gap = hasFunctionRow ? 0.85 : 0.9;
     const hitPad = 0.75;
 
     for (const key of layout.keys) {
@@ -517,7 +518,7 @@ export class KuroCatEngine {
       const edgeThresholdX =
         this.keyboardLayout === '108'
           ? this.kbCenterX + this.kbWidth * 0.22
-          : this.kbCenterX + this.kbWidth * 0.34;
+          : this.kbCenterX + this.kbWidth * (this.keyboardLayout === '87' ? 0.28 : 0.34);
       return targetPoint.x >= edgeThresholdX;
     }
 
@@ -567,6 +568,19 @@ export class KuroCatEngine {
       this.kbCenterX = 290;
       this.kbCenterY = 356;
       this.kbWidth = 398;
+      this.kbHeight = 96;
+      this.kbTiltRad = (2.4 * Math.PI) / 180;
+      this.mouseBaseX = isBigFish ? 54 : 46;
+      this.mouseBaseY = isBigFish ? 332 : 342;
+    } else if (this.keyboardLayout === '87') {
+      this.logicalW = 480;
+      this.logicalH = 456;
+      this.catCenterX = 238;
+      this.catTopY = 66;
+      this.catBaseY = 292;
+      this.kbCenterX = 250;
+      this.kbCenterY = 356;
+      this.kbWidth = 322;
       this.kbHeight = 96;
       this.kbTiltRad = (2.4 * Math.PI) / 180;
       this.mouseBaseX = isBigFish ? 54 : 46;
@@ -621,7 +635,7 @@ export class KuroCatEngine {
   }
 
   public setKeyboardConfig(layout: KeyboardLayoutId, orientation: KeyboardOrientation): void {
-    const nextLayout: KeyboardLayoutId = layout === '108' ? '108' : '65';
+    const nextLayout: KeyboardLayoutId = normalizeKeyboardLayout(layout);
     const nextOrientation: KeyboardOrientation = orientation === 'viewer' ? 'viewer' : 'cat';
     const layoutChanged = this.keyboardLayout !== nextLayout;
     this.keyboardLayout = nextLayout;
@@ -670,11 +684,11 @@ export class KuroCatEngine {
       petEnergy: this.petEnergy,
       privacyMode: this.privacyMode,
       privacyTypingAt: this.privacyTypingAt,
-      is108: this.keyboardLayout === '108',
+      keyboardLayout: this.keyboardLayout,
     };
   }
 
-  // Dynamic logical proportions (65% compact = 420x440; 108-key full-size = 540x456)
+  // Dynamic logical proportions (65% = 420x440; 87 TKL = 480x456; 108-key = 540x456)
   private logicalW = 420;
   private logicalH = 440;
   private catCenterX = 196;
@@ -1133,7 +1147,7 @@ export class KuroCatEngine {
     const u = Math.max(0, Math.min(1, 1 - t)); // 0 at hips, 1 at head
     const shearCurve = u * u * (3 - 2 * u); // smoothstep from hips up to head!
     // Measured mouse-lean shift (-46px at head) + lively typing left-right body/head sway (+-25px)!
-    const leanAmp = this.keyboardLayout === '108' ? 76 : 46;
+    const leanAmp = this.keyboardLayout === '108' ? 76 : this.keyboardLayout === '87' ? 60 : 46;
     const leanX = (this.spineLean * leanAmp + this.typingSway * 25 + this.strikeRock * 10) * shearCurve;
     const swayDipY = Math.abs(this.typingSway) * 4.0 * shearCurve;
     const sleepSinkY = this.sleepAmount * 16.5 * shearCurve;
@@ -1300,7 +1314,11 @@ export class KuroCatEngine {
         ? isCatFacing
           ? 12.2
           : 8.4
-        : 7.5;
+        : this.keyboardLayout === '87'
+          ? isCatFacing
+            ? 9.85
+            : 8.4
+          : 7.5;
 
     if (spec.id === 'space') {
       if (activelyMousing) {
@@ -1722,7 +1740,7 @@ export class KuroCatEngine {
     if (this.bubbles.length >= 6) {
       this.bubbles.shift();
     }
-    const minX = this.keyboardLayout === '108' ? 145 : 125;
+    const minX = this.keyboardLayout === '108' ? 145 : this.keyboardLayout === '87' ? 135 : 125;
     const maxX = this.logicalW - 105;
     const baseX = Math.max(minX, Math.min(maxX, keyX * 0.45 + this.kbCenterX * 0.55));
     const staggerY = 258 + ((this.nextBubbleId % 3) - 1) * 10 + (Math.random() - 0.5) * 6;
@@ -1749,7 +1767,7 @@ export class KuroCatEngine {
     const gap = 3.5;
     const totalW = widths.reduce((a, b) => a + b, 0) + gap * (count - 1);
     const anchor = this.kbCenterX + 12;
-    const leftBound = this.keyboardLayout === '108' ? 140 : 126;
+    const leftBound = this.keyboardLayout === '108' ? 140 : this.keyboardLayout === '87' ? 133 : 126;
     const rightBound = this.logicalW - 82;
     let cursor = Math.max(leftBound, Math.min(rightBound - totalW, anchor - totalW * 0.5));
 
@@ -3691,7 +3709,7 @@ export class KuroCatEngine {
   private drawKeyboard(ctx: CanvasRenderingContext2D): void {
     const layout = getKeyboardLayout(this.keyboardLayout);
     const isCatFacing = this.keyboardOrientation === 'cat';
-    const is108 = this.keyboardLayout === '108';
+    const hasFunctionRow = this.keyboardLayout !== '65';
     const padX = 7;
     const padY = 6;
     const innerW = this.kbWidth - padX * 2;
@@ -3708,7 +3726,7 @@ export class KuroCatEngine {
     const halfH = this.kbHeight / 2;
     const rowH = innerH / layout.totalRows;
     const unitW = innerW / layout.totalUnits;
-    const gap = is108 ? 0.85 : 0.9;
+    const gap = hasFunctionRow ? 0.85 : 0.9;
 
     const drawSingleKey = (
       targetCtx: CanvasRenderingContext2D,
@@ -3797,7 +3815,7 @@ export class KuroCatEngine {
       const legend = key.id === 'space' ? (isTailSelected ? '␣' : '') : key.id === 'esc' ? 'Esc' : key.label;
       if (legend) {
         const isWideWord = legend.length >= 3;
-        const fontSize = is108
+        const fontSize = hasFunctionRow
           ? isWideWord
             ? 5.0
             : legend.length === 2

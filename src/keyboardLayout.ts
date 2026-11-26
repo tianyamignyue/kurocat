@@ -1,4 +1,8 @@
-export type KeyboardLayoutId = '65' | '108';
+export type KeyboardLayoutId = '65' | '87' | '108';
+
+export function normalizeKeyboardLayout(value: unknown): KeyboardLayoutId {
+  return value === '87' || value === '108' ? value : '65';
+}
 
 export interface KeySpec {
   id: string;
@@ -227,12 +231,21 @@ export const KEYBOARD_KEYS_108: KeySpec[] = [
 
 export const KEYBOARD_KEYS = KEYBOARD_KEYS_65;
 
+// ANSI TKL keeps the main, function and navigation clusters, without the numpad or its media row.
+export const KEYBOARD_KEYS_87: KeySpec[] = KEYBOARD_KEYS_108.filter((key) => key.uStart < NUM_X);
+
 export const KEYBOARD_LAYOUTS: Record<KeyboardLayoutId, KeyboardLayoutDef> = {
   '65': {
     id: '65',
     totalUnits: 15,
     totalRows: 5,
     keys: KEYBOARD_KEYS_65,
+  },
+  '87': {
+    id: '87',
+    totalUnits: NAV_X + 3,
+    totalRows: 6.25,
+    keys: KEYBOARD_KEYS_87,
   },
   '108': {
     id: '108',
@@ -244,10 +257,11 @@ export const KEYBOARD_LAYOUTS: Record<KeyboardLayoutId, KeyboardLayoutDef> = {
 
 const vkLookups: Record<KeyboardLayoutId, Map<number, KeySpec>> = {
   '65': new Map<number, KeySpec>(),
+  '87': new Map<number, KeySpec>(),
   '108': new Map<number, KeySpec>(),
 };
 
-for (const layoutId of ['65', '108'] as const) {
+for (const layoutId of ['65', '87', '108'] as const) {
   for (const key of KEYBOARD_LAYOUTS[layoutId].keys) {
     for (const vk of key.vkCodes) {
       vkLookups[layoutId].set(vk, key);

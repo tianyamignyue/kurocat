@@ -34,6 +34,8 @@ use tauri::{AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition
 
 pub const BASE_WIDTH: f64 = 420.0;
 pub const BASE_HEIGHT: f64 = 440.0;
+pub const BASE_WIDTH_87: f64 = 480.0;
+pub const BASE_HEIGHT_87: f64 = 456.0;
 pub const BASE_WIDTH_108: f64 = 540.0;
 pub const BASE_HEIGHT_108: f64 = 456.0;
 pub const MIN_WINDOW_WIDTH: f64 = 100.0;
@@ -44,10 +46,10 @@ pub const WIN7_MIN_WINDOW_WIDTH: f64 = 260.0;
 pub const WIN7_MIN_WINDOW_HEIGHT: f64 = 410.0;
 
 pub fn base_dimensions(layout: &str) -> (f64, f64) {
-    if layout == "108" {
-        (BASE_WIDTH_108, BASE_HEIGHT_108)
-    } else {
-        (BASE_WIDTH, BASE_HEIGHT)
+    match layout {
+        "87" => (BASE_WIDTH_87, BASE_HEIGHT_87),
+        "108" => (BASE_WIDTH_108, BASE_HEIGHT_108),
+        _ => (BASE_WIDTH, BASE_HEIGHT),
     }
 }
 
@@ -1811,15 +1813,19 @@ fn win_wait_for_previous_pid_if_requested() -> bool {
     waited
 }
 
-fn is_over_interactive_silhouette(rx: f64, ry: f64, is_108: bool) -> (bool, bool) {
+fn is_over_interactive_silhouette(rx: f64, ry: f64, layout: &str) -> (bool, bool) {
     // Cat body/head oval centered around (0.48, 0.49) for 65% or (0.51, 0.48) for 108-key
-    let (cat_cx, cat_rx) = if is_108 { (0.51, 0.21) } else { (0.48, 0.25) };
+    let (cat_cx, cat_rx) = match layout {
+        "108" => (0.51, 0.21),
+        "87" => (0.50, 0.23),
+        _ => (0.48, 0.25),
+    };
     let dx_cat = (rx - cat_cx) / cat_rx;
     let dy_cat = (ry - 0.49) / 0.27;
     let over_cat = (dx_cat * dx_cat + dy_cat * dy_cat) <= 1.0;
 
     // Keyboard & mouse lower area
-    let over_desk = if is_108 {
+    let over_desk = if layout != "65" {
         rx >= 0.04 && rx <= 0.94 && ry >= 0.65 && ry <= 0.94
     } else {
         rx >= 0.06 && rx <= 0.92 && ry >= 0.65 && ry <= 0.91
@@ -1977,16 +1983,15 @@ fn start_hit_test_loop(
             let rx = (cx - win_x) as f64 / w;
             let ry = (cy - win_y) as f64 / h;
             let inside = rx >= 0.0 && rx <= 1.0 && ry >= 0.0 && ry <= 1.0;
-            let (locked, always_on_top, is_108, cur_scale) = {
+            let (locked, always_on_top, layout_str, cur_scale) = {
                 let s = settings.lock().unwrap();
                 (
                     s.click_through_locked,
                     s.always_on_top,
-                    s.keyboard_layout == "108",
+                    s.keyboard_layout.clone(),
                     s.scale.clamp(0.20, 1.50),
                 )
             };
-            let layout_str = if is_108 { "108" } else { "65" };
 
             let is_menu = menu_open.load(Ordering::Relaxed);
             let picker_bounds = *tail_picker_bounds.lock().unwrap();
@@ -2090,7 +2095,7 @@ fn start_hit_test_loop(
 
             // Map window-relative (rx, ry) into exact pet-local (pet_rx, pet_ry),
             // since at small scales (20%..90%) the pet is anchored bottom-right inside a min-safe menu window!
-            let (bw, bh) = base_dimensions(layout_str);
+            let (bw, bh) = base_dimensions(&layout_str);
             let win_log_w = (w / sf).max(1.0);
             let win_log_h = (h / sf).max(1.0);
             let pet_w_frac = ((bw * cur_scale) / win_log_w).clamp(0.05, 1.0);
@@ -2102,7 +2107,7 @@ fn start_hit_test_loop(
             let inside_pet = pet_rx >= 0.0 && pet_rx <= 1.0 && pet_ry >= 0.0 && pet_ry <= 1.0;
 
             let (over_interactive, raw_over_cat) = if inside_pet {
-                is_over_interactive_silhouette(pet_rx, pet_ry, is_108)
+                is_over_interactive_silhouette(pet_rx, pet_ry, &layout_str)
             } else {
                 (false, false)
             };
@@ -3161,6 +3166,26 @@ mod windows_zorder_tests {
 #[cfg(test)]
 mod side_menu_layout_tests {
     use super::compute_side_menu_pos;
+
+    #[test]
+    fn tkl_window_dimensions_scale_between_compact_and_full_size() {
+        let compact = super::base_dimensions("65");
+        let tkl = super::base_dimensions("87");
+        let full = super::base_dimensions("108");
+        assert_eq!(tkl, (480.0, 456.0));
+        assert!(compact.0 < tkl.0 && tkl.0 < full.0);
+        assert_eq!(super::window_dimensions("87", 1.0), tkl);
+        assert_eq!(super::window_dimensions("87", 1.5), (720.0, 684.0));
+        assert_eq!(super::base_dimensions("invalid"), compact);
+    }
+
+    #[test]
+    fn tkl_interactive_region_covers_cat_and_keyboard_without_top_corners() {
+        assert_eq!(super::is_over_interactive_silhouette(0.5, 0.49, "87"), (true, true));
+        assert_eq!(super::is_over_interactive_silhouette(0.85, 0.8, "87"), (true, false));
+        assert_eq!(super::is_over_interactive_silhouette(0.01, 0.01, "87"), (false, false));
+    }
+
 
     #[test]
     fn places_menu_to_left_of_bottom_right_cat_with_zero_overlap() {
