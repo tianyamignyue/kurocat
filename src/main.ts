@@ -40,6 +40,7 @@ interface AppSettings {
   clickThroughLocked: boolean;
   showKeyBubbles: boolean;
   soundEnabled: boolean;
+  agentAutoTyping: boolean;
   autostart: boolean;
   catBreed: string;
   mcpEnabled: boolean;
@@ -140,6 +141,7 @@ let settings: AppSettings = {
   clickThroughLocked: false,
   showKeyBubbles: true,
   soundEnabled: true,
+  agentAutoTyping: false,
   autostart: false,
   catBreed: 'black',
   mcpEnabled: true,
@@ -476,6 +478,12 @@ function syncMenuUI(): void {
   setCheck('chk-bubbles', settings.showKeyBubbles);
   setCheck('chk-lock', settings.clickThroughLocked);
   setCheck('chk-sound', settings.soundEnabled);
+  const agentTypingEnabled = settings.agentAutoTyping === true;
+  const agentTypingToggle = document.querySelector('[data-action="toggle-agent-typing"]');
+  agentTypingToggle?.setAttribute('aria-checked', String(agentTypingEnabled));
+  setCheck('chk-agent-typing', agentTypingEnabled);
+  agentCompanion.setAutoTypingEnabled(agentTypingEnabled);
+
   setCheck('chk-top', settings.alwaysOnTop);
   setCheck('chk-autostart', settings.autostart);
   setCheck('chk-mcp', settings.mcpEnabled);
@@ -1458,6 +1466,9 @@ async function bootstrap(): Promise<void> {
       case 'toggle-lock':
         void applySettingsPatch({ clickThroughLocked: !settings.clickThroughLocked });
         closeContextMenu();
+        break;
+      case 'toggle-agent-typing':
+        void applySettingsPatch({ agentAutoTyping: !settings.agentAutoTyping });
         break;
       case 'toggle-sound':
         void applySettingsPatch({ soundEnabled: !settings.soundEnabled });

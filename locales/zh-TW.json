@@ -29,6 +29,7 @@
     "toggle_bubbles": "懸浮按鍵氣泡",
     "toggle_lock_windows": "鎖定滑鼠穿透（Alt 解鎖）",
     "toggle_lock_macos": "鎖定滑鼠穿透（Option 解鎖）",
+    "toggle_agent_typing": "AI 工作時自動敲鍵",
     "toggle_sound": "摸頭呼嚕聲",
     "toggle_top": "始終置頂顯示",
     "toggle_autostart": "開機自動啟動",

@@ -73,6 +73,7 @@ export class AgentCompanionController {
 
   private activeStatus: AgentStatusKind = 'idle';
   private privacyPaused = false;
+  private autoTypingEnabled = false;
   private autoTyping = false;
   private realUserInputUntil = 0;
   private typeTimer: number | null = null;
@@ -100,6 +101,13 @@ export class AgentCompanionController {
     } else {
       this.renderState();
     }
+  }
+
+  /** User preference is a global gate; individual events can still opt out with autoType. */
+  public setAutoTypingEnabled(enabled: boolean): void {
+    if (this.autoTypingEnabled === enabled) return;
+    this.autoTypingEnabled = enabled;
+    this.renderState();
   }
 
   /** Pause synthetic coding keystrokes briefly so the user's real keyboard/mouse always wins. */
@@ -196,7 +204,8 @@ export class AgentCompanionController {
       this.hideBubble();
       return;
     }
-    if (running.some(s => s.status === 'working' ? s.event.autoType !== false : s.event.autoType)) {
+    if (this.autoTypingEnabled
+      && running.some(s => s.status === 'working' ? s.event.autoType !== false : s.event.autoType)) {
       this.startAutoTyping();
     } else {
       this.stopAutoTyping();

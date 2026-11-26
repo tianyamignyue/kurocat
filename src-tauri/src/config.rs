@@ -174,6 +174,8 @@ pub struct AppSettings {
     pub click_through_locked: bool,
     pub show_key_bubbles: bool,
     pub sound_enabled: bool,
+    #[serde(default)]
+    pub agent_auto_typing: bool,
     pub autostart: bool,
     #[serde(default = "default_cat_breed")]
     pub cat_breed: String,
@@ -223,6 +225,7 @@ impl Default for AppSettings {
             click_through_locked: false,
             show_key_bubbles: true,
             sound_enabled: true,
+            agent_auto_typing: false,
             autostart: false,
             cat_breed: default_cat_breed(),
             mcp_enabled: default_mcp_enabled(),
@@ -553,5 +556,17 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(legacy).expect("legacy json should parse");
         assert_eq!(parsed.tail_key_mode, "smart");
         assert_eq!(parsed.tail_key_ids, default_tail_key_ids());
+        assert!(!parsed.agent_auto_typing);
+    }
+
+    #[test]
+    fn agent_auto_typing_preference_round_trips() {
+        let mut settings = AppSettings::default();
+        assert!(!settings.agent_auto_typing);
+        settings.agent_auto_typing = true;
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["agentAutoTyping"], true);
+        let restored: AppSettings = serde_json::from_value(json).unwrap();
+        assert!(restored.agent_auto_typing);
     }
 }

@@ -11,7 +11,7 @@ const code = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
 
-function harness(is3d = false) {
+function harness(is3d = false, autoTypingEnabled = true) {
   let now = 10_000;
   let id = 0;
   const timers = new Map();
@@ -21,8 +21,12 @@ function harness(is3d = false) {
   } };
   const actions = [];
   const sounds = [];
+  const pressedKeys = new Set();
+  let keyDownCount = 0;
   const target = {
-    onKeyDown() {}, onKeyUp() {}, triggerSleepDemo() { actions.push('sleep'); },
+    onKeyDown(vk) { pressedKeys.add(vk); keyDownCount++; },
+    onKeyUp(vk) { pressedKeys.delete(vk); },
+    triggerSleepDemo() { actions.push('sleep'); },
     triggerCuriousDemo() { actions.push('curious'); },
     triggerCrossDemo() { actions.push('error'); },
     triggerHappyDemo() { actions.push('happy'); },
@@ -39,8 +43,10 @@ function harness(is3d = false) {
   const controller = new context.exports.AgentCompanionController({
     bubbleEl: bubble, getTarget: () => target, is3DTarget: () => is3d, allowSound: () => true,
   });
+  if (autoTypingEnabled) controller.setAutoTypingEnabled(true);
   return {
-    controller, bubble, actions, sounds,
+    controller, bubble, actions, sounds, pressedKeys,
+    keyDownCount: () => keyDownCount,
     send(source, status, extra = {}) { controller.handleEvent({ kind: 'status', source, status, ...extra }); },
     advance(ms) {
       const until = now + ms;
@@ -59,6 +65,28 @@ function harness(is3d = false) {
 }
 
 for (const is3d of [false, true]) {
+  test(`auto-typing preference gates events and switches immediately (${is3d ? '3D' : '2D'})`, () => {
+    const h = harness(is3d, false);
+    h.send('A', 'working', { autoType: true });
+    h.advance(1000);
+    assert.equal(h.keyDownCount(), 0);
+    assert.equal(h.status(), 'working');
+    h.controller.setAutoTypingEnabled(true);
+    h.advance(40);
+    assert.equal(h.keyDownCount(), 1);
+    assert.equal(h.pressedKeys.size, 1);
+    h.controller.setAutoTypingEnabled(false);
+    assert.equal(h.pressedKeys.size, 0);
+    h.advance(5000);
+    assert.equal(h.keyDownCount(), 1);
+    assert.equal(h.typing(), false);
+    h.controller.setAutoTypingEnabled(true);
+    h.send('A', 'working', { autoType: false });
+    h.advance(1000);
+    assert.equal(h.keyDownCount(), 1);
+    assert.equal(h.typing(), false);
+  });
+
   test(`partial completion preserves remaining work (${is3d ? '3D' : '2D'})`, () => {
     const h = harness(is3d);
     h.send('A', 'working'); h.send('B', 'working'); h.send('B', 'done');

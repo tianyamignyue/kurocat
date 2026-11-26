@@ -16,6 +16,7 @@ type ObsHeadphoneMode = 'auto' | 'on' | 'off';
 interface ObsAppSettings {
   scale?: number;
   showKeyBubbles?: boolean;
+  agentAutoTyping?: boolean;
   catBreed?: string;
   keyboardLayout?: KeyboardLayoutId;
   keyboardOrientation?: KeyboardOrientation;
@@ -184,6 +185,7 @@ function syncObs3D(
 }
 
 function applyState(): void {
+  obsAgentCompanion.setAutoTypingEnabled(currentSettings.agentAutoTyping === true);
   const breedId = overrideBreed || currentSettings.catBreed || 'black';
   const activeCat = catList.find((c) => c.id === breedId) ?? catList[0];
   const layout: KeyboardLayoutId =

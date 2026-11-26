@@ -792,6 +792,7 @@ fn tool_definitions() -> Value {
                     "renderMode": { "type": "string", "enum": ["2d", "3d"], "description": "Visual engine mode: '2d' or '3d'." },
                     "collarColor": { "type": "string", "enum": ["none", "red", "blue", "pink", "green"], "description": "Optional 3D collar & gold bell color." },
                     "headphoneMode": { "type": "string", "enum": ["auto", "on", "off"], "description": "Gaming headset mode." },
+                    "agentAutoTyping": { "type": "boolean", "description": "Allow automatic keyboard animation for AI work (default false)." },
                     "scale": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
                     "keyboardLayout": { "type": "string", "enum": ["65", "108"] },
                     "keyboardOrientation": { "type": "string", "enum": ["cat", "viewer"] },
@@ -824,7 +825,7 @@ fn tool_definitions() -> Value {
                     "status": {
                         "type": "string",
                         "enum": ["working", "thinking", "waiting", "done", "error", "idle"],
-                        "description": "working = cat auto-types code; thinking = curious head tilt; waiting = awaits user approval; done = happy completion alert; error = grumpy alert; idle = clear status"
+                        "description": "working = working bubble, with auto-typing when enabled in settings; thinking = curious head tilt; waiting = awaits user approval; done = happy completion alert; error = grumpy alert; idle = clear status"
                     },
                     "text": { "type": "string", "description": "Short status text shown in the floating pill bubble (<=72 chars), e.g. '正在修复登录 Bug…' or '构建通过！'" },
                     "source": { "type": "string", "description": "Optional agent badge name, e.g. '豆包工作版', 'WorkBuddy', 'DeepSeek', 'Codex', '千问', 'Antigravity', 'Claude'" },
@@ -832,7 +833,7 @@ fn tool_definitions() -> Value {
                     "agentId": { "type": "string", "description": "Stable agent ID within the session. Omit for the main agent; use a distinct ID for each child." },
                     "parentAgentId": { "type": "string", "description": "Parent agent ID for child agents; child completion does not celebrate the whole task." },
                     "eventId": { "type": "string", "description": "Optional unique event ID for duplicate suppression." },
-                    "autoType": { "type": "boolean", "description": "Whether the cat should virtually type on its keyboard (defaults to true for 'working')." },
+                    "autoType": { "type": "boolean", "description": "Per-event typing request (defaults to true for working). Only effective when the user enables agentAutoTyping in settings." },
                     "sound": { "type": "boolean", "description": "Play a gentle chime if sound is enabled (defaults to true for done/waiting/error)." },
                     "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Terminal notification duration. Working/thinking use a separate 15-minute inactivity lease; waiting persists until updated or the session ends." }
                 }
@@ -1018,6 +1019,9 @@ fn execute_tool(
         "get_settings" => ok_text(serde_json::to_value(load_settings()).unwrap_or(json!({}))),
         "update_settings" => {
             let mut s = load_settings();
+            if let Some(enabled) = args.get("agentAutoTyping").and_then(|v| v.as_bool()) {
+                s.agent_auto_typing = enabled;
+            }
             if let Some(breed) = args.get("catBreed").and_then(|v| v.as_str()) {
                 let clean = sanitize_cat_id(breed);
                 if cat_exists(&clean) {

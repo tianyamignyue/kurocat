@@ -29,6 +29,7 @@
     "toggle_bubbles": "키 입력 말풍선 표시",
     "toggle_lock_windows": "클릭 통과 잠금 (Alt 해제)",
     "toggle_lock_macos": "클릭 통과 잠금 (Option 해제)",
+    "toggle_agent_typing": "AI 작업 중 자동 타이핑",
     "toggle_sound": "쓰다듬기 골골송",
     "toggle_top": "항상 위에 표시",
     "toggle_autostart": "시작 시 자동 실행",

@@ -29,6 +29,7 @@
     "toggle_bubbles": "Floating Key Bubbles",
     "toggle_lock_windows": "Click-Through Lock (Hold Alt)",
     "toggle_lock_macos": "Click-Through Lock (Hold Option)",
+    "toggle_agent_typing": "AI Work Auto-Typing",
     "toggle_sound": "Head-Pet Purr Sound",
     "toggle_top": "Always on Top",
     "toggle_autostart": "Launch at Startup",
