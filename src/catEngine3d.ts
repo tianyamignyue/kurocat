@@ -3003,21 +3003,6 @@ export class KuroCatEngine3D {
         arm.c2.x += 0.12 * pointWeight;
       }
 
-      arm.limb.update(
-        (u, out) => {
-          const m = 1 - u;
-          const m2 = m * m;
-          const u2 = u * u;
-          out.set(
-            m2 * m * arm.shoulder.x + 3 * m2 * u * arm.c1.x + 3 * m * u2 * arm.c2.x + u2 * u * arm.hand.x,
-            m2 * m * arm.shoulder.y + 3 * m2 * u * arm.c1.y + 3 * m * u2 * arm.c2.y + u2 * u * arm.hand.y,
-            m2 * m * arm.shoulder.z + 3 * m2 * u * arm.c1.z + 3 * m * u2 * arm.c2.z + u2 * u * arm.hand.z,
-          );
-        },
-        // Cute chubby plush kitten arms (matches approved 2D arm optimization — shorter & fuller!)
-        (u) => mix(0.118, 0.082, smoothstep(0.0, 0.88, u)) * mix(1.0, 0.76, tuck * (1 - u * 0.4)),
-      );
-
       // Soft sculpted plush paw resting cleanly right behind top edge of keyboard when calm
       const pawScale = mix(1.0, 0.94, tuck);
       arm.paw.position.set(arm.hand.x, arm.hand.y - 0.010, arm.hand.z + 0.014);
@@ -3041,6 +3026,30 @@ export class KuroCatEngine3D {
           arm.paw.position.copy(arm.hand).addScaledVector(this.tmpV1, -arm.paw.scale.z * pointWeight);
         }
       }
+      // The tube ends at the wrist. arm.hand remains the tracked gesture anchor.
+      const wrist = this.tmpV2.copy(arm.hand);
+      const gestureWeight = pointing && (arm.s < 0) === (pointing.gesture === 'sweep') ? pointWeight : 0;
+      if (gestureWeight > 0) {
+        this.tmpV1.copy(this.pawForward).applyQuaternion(arm.paw.quaternion);
+        wrist.lerp(arm.paw.position, gestureWeight)
+          .addScaledVector(this.tmpV1, -arm.paw.scale.z * 0.65 * gestureWeight);
+        arm.c2.add(this.tmpV1.copy(wrist).sub(arm.hand).multiplyScalar(0.72));
+      }
+      arm.limb.update(
+        (u, out) => {
+          const m = 1 - u;
+          const m2 = m * m;
+          const u2 = u * u;
+          out.set(
+            m2 * m * arm.shoulder.x + 3 * m2 * u * arm.c1.x + 3 * m * u2 * arm.c2.x + u2 * u * wrist.x,
+            m2 * m * arm.shoulder.y + 3 * m2 * u * arm.c1.y + 3 * m * u2 * arm.c2.y + u2 * u * wrist.y,
+            m2 * m * arm.shoulder.z + 3 * m2 * u * arm.c1.z + 3 * m * u2 * arm.c2.z + u2 * u * wrist.z,
+          );
+        },
+        // Cute chubby plush kitten arms (matches approved 2D arm optimization — shorter & fuller!)
+        (u) => mix(0.118, 0.082, smoothstep(0.0, 0.88, u)) * mix(1.0, 0.76, tuck * (1 - u * 0.4))
+          * (1 - 0.50 * gestureWeight * smoothstep(0.75, 1, u)),
+      );
     }
 
     // 10) Floating Key Bubbles, Anger Mark 💢 & Sleep Zzz FX
