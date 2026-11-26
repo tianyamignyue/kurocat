@@ -1,4 +1,5 @@
 import { catAudio } from './audio';
+import './agentCompanion.css';
 
 export type AgentStatusKind = 'working' | 'thinking' | 'waiting' | 'done' | 'error' | 'idle';
 export type AgentActionKind =
@@ -61,6 +62,14 @@ interface AgentState {
   receivedAt: number;
 }
 
+interface SessionRow {
+  key: string;
+  label: string;
+  detail: string;
+  children: string;
+  tone: AgentStatusKind | 'info';
+}
+
 // A quiet command is still running. This lease is independent of notification TTLs.
 const WORK_LEASE_MS = 15 * 60_000;
 const HISTORY_MS = 60 * 60_000;
@@ -84,6 +93,7 @@ export class AgentCompanionController {
   private lastSoundAt = 0;
   private readonly agents = new Map<string, AgentState>();
   private readonly seenEvents = new Map<string, number>();
+  private readonly sessionRows = new Map<string, HTMLDivElement>();
   private notice: { event: AgentCompanionEvent; expiresAt: number } | null = null;
 
   constructor(opts: AgentCompanionOptions) {
@@ -177,7 +187,6 @@ export class AgentCompanionController {
       expiresAt: duplicateTerminal ? previous.expiresAt : expiresAt,
     };
     this.agents.set(key, state);
-    this.notice = null;
     this.renderState(previous?.status !== status ? state : undefined);
   }
 
@@ -210,30 +219,7 @@ export class AgentCompanionController {
     } else {
       this.stopAutoTyping();
     }
-    const counts = [
-      running.length ? `${running.length} 个处理中` : '',
-      waiting.length ? `${waiting.length} 个待确认` : '',
-      errors.length ? `${errors.length} 个出错` : '',
-      done.length ? `${done.length} 个完成` : '',
-    ].filter(Boolean).join(' · ');
-    if (this.notice && !waiting.length && !errors.length) {
-      this.showBubble(this.notice.event.source, this.notice.event.text!, 'info');
-    } else if (selected) {
-      const defaults: Record<AgentStatusKind, string> = {
-        working: '写代码中…', thinking: '思考中…', waiting: '等你确认操作',
-        done: '任务完成！', error: '任务出错了', idle: '待命中',
-      };
-      const multiple = states.filter(s => s.status !== 'idle').length > 1;
-      const sameSource = states.filter(s => s.event.source === selected.event.source && s.status !== 'idle');
-      const identity = selected.event.agentId || selected.event.sessionId;
-      const label = `${selected.event.source || 'AI'}${sameSource.length > 1 && identity ? ` (${identity.slice(-6)})` : ''}`;
-      const detail = selected.event.text || (selected.isChild && selected.status === 'done' ? '子任务完成' : defaults[selected.status]);
-      this.showBubble(multiple ? undefined : label,
-        multiple ? `${counts}｜${label}：${detail}` : detail,
-        selected.status === 'idle' ? 'info' : selected.status);
-    } else {
-      this.hideBubble();
-    }
+    this.renderSessionRows(now);
     if (!changed) return;
     const target = this.getTarget();
     const is3d = this.is3DTarget();
@@ -373,28 +359,82 @@ export class AgentCompanionController {
     }, delayMs);
   }
 
-  private showBubble(
-    source: string | undefined,
-    text: string,
-    tone: 'working' | 'thinking' | 'waiting' | 'done' | 'error' | 'info',
-  ): void {
+  private renderSessionRows(now: number): void {
     const el = this.bubbleEl;
     if (!el) return;
-    const prefix = source && source !== 'AI' && source !== 'MCP' ? `${source} · ` : '';
-    const icon =
-      tone === 'working'
-        ? '💻'
-        : tone === 'thinking'
-          ? '🧠'
-          : tone === 'waiting'
-            ? '⏳'
-            : tone === 'done'
-              ? '✅'
-              : tone === 'error'
-                ? '❌'
-                : '🐾';
-    el.dataset.tone = tone;
-    el.textContent = `${icon} ${prefix}${text}`;
+    const groups = new Map<string, AgentState[]>();
+    // Include tombstones in ordering so a parent's expiry cannot move its active children.
+    for (const state of this.agents.values()) {
+      const ev = state.event;
+      const key = JSON.stringify([ev.source || 'AI', ev.sessionId || '', ev.sessionId ? '' : ev.agentId || '']);
+      if (!groups.has(key)) groups.set(key, []);
+      if (state.expiresAt > now) groups.get(key)!.push(state);
+    }
+    const defaults: Record<AgentStatusKind, string> = {
+      working: '写代码中…', thinking: '思考中…', waiting: '等你确认操作',
+      done: '任务完成！', error: '任务出错了', idle: '待命中',
+    };
+    const rows: SessionRow[] = [];
+    for (const [key, states] of groups) {
+      if (!states.length) continue;
+      const ordered = [...states.filter(s => !s.isChild), ...states.filter(s => s.isChild)];
+      const selected = ordered.find(s => s.status === 'waiting')
+        || ordered.find(s => s.status === 'error')
+        || ordered.find(s => s.status === 'working')
+        || ordered.find(s => s.status === 'thinking') || ordered[0];
+      const ev = selected.event;
+      const identity = ev.sessionId || ev.agentId;
+      const children = states.filter(s => s.isChild);
+      const counts = [
+        [children.filter(s => s.status === 'working' || s.status === 'thinking').length, '处理中'],
+        [children.filter(s => s.status === 'waiting').length, '待确认'],
+        [children.filter(s => s.status === 'error').length, '出错'],
+        [children.filter(s => s.status === 'done').length, '完成'],
+      ].filter(([count]) => count).map(([count, label]) => `${count} 个${label}`);
+      rows.push({
+        key,
+        label: `${ev.source || 'AI'}${identity ? ` · ${identity.slice(-6)}` : ''}`,
+        detail: `${selected.isChild ? '子任务：' : ''}${ev.text || defaults[selected.status]}`,
+        children: counts.length ? `子任务 · ${counts.join(' · ')}` : '',
+        tone: selected.status === 'idle' ? 'info' : selected.status,
+      });
+    }
+    if (this.notice) {
+      rows.push({ key: 'notice', label: this.notice.event.source || 'AI',
+        detail: this.notice.event.text!, children: '', tone: 'info' });
+    }
+    const keys = new Set(rows.map(row => row.key));
+    for (const [key, row] of this.sessionRows) {
+      if (!keys.has(key)) {
+        row.remove();
+        this.sessionRows.delete(key);
+      }
+    }
+    const icons = { working: '💻', thinking: '🧠', waiting: '⏳', done: '✅', error: '❌', idle: '🐾', info: '🐾' };
+    rows.forEach((item, index) => {
+      let row = this.sessionRows.get(item.key);
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'agent-session';
+        row.dataset.session = item.key;
+        const main = document.createElement('div');
+        main.className = 'agent-session-main';
+        const children = document.createElement('div');
+        children.className = 'agent-session-children';
+        row.append(main, children);
+        this.sessionRows.set(item.key, row);
+      }
+      row.dataset.tone = item.tone;
+      const text = `${icons[item.tone]} ${item.label}：${item.detail}`;
+      if (row.firstElementChild!.textContent !== text) row.firstElementChild!.textContent = text;
+      if (row.lastElementChild!.textContent !== item.children) row.lastElementChild!.textContent = item.children;
+      row.title = [text, item.children].filter(Boolean).join('\n');
+      if (el.children[index] !== row) el.insertBefore(row, el.children[index] || null);
+    });
+    if (!rows.length) {
+      this.hideBubble();
+      return;
+    }
     el.classList.remove('hidden');
   }
 
@@ -420,6 +460,8 @@ export class AgentCompanionController {
     this.hideBubble();
     this.agents.clear();
     this.seenEvents.clear();
+    for (const row of this.sessionRows.values()) row.remove();
+    this.sessionRows.clear();
     this.notice = null;
     this.activeStatus = 'idle';
   }
