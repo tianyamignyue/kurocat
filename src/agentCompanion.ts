@@ -413,10 +413,18 @@ export class AgentCompanionController {
         tone: selected.status === 'idle' ? 'info' : selected.status,
       });
     }
+    // Keep each group's existing session order; only completed sessions move above active ones.
+    rows.sort((a, b) => Number(b.tone === 'done') - Number(a.tone === 'done'));
     if (this.notice) {
       rows.push({ key: 'notice', label: this.notice.event.source || 'AI',
         detail: this.notice.event.text!, children: '', tone: 'info' });
     }
+    // FLIP from the current visual position, including any in-flight reorder animation.
+    const previousRects = new Map<HTMLDivElement, DOMRect>();
+    if (!el.classList.contains('hidden')) {
+      for (const row of this.sessionRows.values()) previousRects.set(row, row.getBoundingClientRect());
+    }
+    this.cancelRowMoves();
     const keys = new Set(rows.map(row => row.key));
     for (const [key, row] of this.sessionRows) {
       if (!keys.has(key)) {
@@ -453,6 +461,28 @@ export class AgentCompanionController {
       return;
     }
     el.classList.remove('hidden');
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const moves = [...previousRects].filter(([row]) => row.isConnected).map(([row, before]) => {
+        const after = row.getBoundingClientRect();
+        return { row, dx: before.left - after.left, dy: before.top - after.top };
+      });
+      for (const { row, dx, dy } of moves) {
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+        // Individual translate composes with the entry transform and pointing highlight.
+        const animation = row.animate([
+          { translate: `${dx}px ${dy}px` }, { translate: '0px 0px' },
+        ], { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+        animation.id = 'agent-row-move';
+      }
+    }
+  }
+
+  private cancelRowMoves(): void {
+    for (const row of this.sessionRows.values()) {
+      for (const animation of row.getAnimations()) {
+        if (animation.id === 'agent-row-move') animation.cancel();
+      }
+    }
   }
 
   /** Agent-specific target selection; the gesture itself lives in the renderers. */
@@ -506,6 +536,7 @@ export class AgentCompanionController {
 
   private hideBubble(): void {
     this.cancelPointing();
+    this.cancelRowMoves();
     if (!this.bubbleEl) return;
     this.bubbleEl.classList.add('hidden');
   }
