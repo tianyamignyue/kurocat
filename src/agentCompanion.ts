@@ -92,7 +92,8 @@ export class AgentCompanionController {
   private ttlTimer: number | null = null;
   private burstRemaining = 0;
   private lastSoundAt = 0;
-  private pendingPointRow: HTMLDivElement | null = null;
+  private readonly pendingPointKeys = new Set<string>();
+  private readonly presentedRows = new Map<string, SessionRow>();
   private pointTimer: number | null = null;
   private pointFrame: number | null = null;
   private highlightTimer: number | null = null;
@@ -129,14 +130,10 @@ export class AgentCompanionController {
     this.renderState();
   }
 
-  /** Pause synthetic coding keystrokes briefly so the user's real keyboard/mouse always wins. */
+  /** Real input pauses synthetic typing, but AI notices keep priority over input animations. */
   public notifyRealUserInput(): void {
     this.realUserInputUntil = performance.now() + 1800;
-    const pendingRow = this.pendingPointRow || this.highlightedRow;
-    this.cancelPointing();
     this.releaseAllVirtualKeys();
-    // Real input interrupts the paw, but must not discard a new task's notice.
-    if (pendingRow?.isConnected) this.queuePointAtRow(pendingRow);
   }
 
   public handleEvent(ev: AgentCompanionEvent): void {
@@ -371,7 +368,7 @@ export class AgentCompanionController {
     }, delayMs);
   }
 
-  private renderSessionRows(now: number, updated?: AgentState): void {
+  private renderSessionRows(now: number, updated?: AgentState, presentKey?: string): void {
     const el = this.bubbleEl;
     if (!el) return;
     const groups = new Map<string, AgentState[]>();
@@ -416,6 +413,30 @@ export class AgentCompanionController {
         tone: selected.status === 'idle' ? 'info' : selected.status,
       });
     }
+    // Hold each changed row at its last presented content until its gesture can start.
+    const desiredKeys = new Set(rows.map(row => row.key));
+    for (const key of this.pendingPointKeys) {
+      if (!desiredKeys.has(key)) this.pendingPointKeys.delete(key);
+    }
+    for (const key of this.presentedRows.keys()) {
+      if (!desiredKeys.has(key)) this.presentedRows.delete(key);
+    }
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const item = rows[index];
+      const previous = this.presentedRows.get(item.key);
+      const changed = !previous || previous.tone !== item.tone || previous.label !== item.label
+        || previous.detail !== item.detail || previous.children !== item.children;
+      if (item.key !== presentKey && changed && item.key === updatedKey) {
+        this.pendingPointKeys.add(item.key);
+      }
+      if (item.key !== presentKey && this.pendingPointKeys.has(item.key)) {
+        if (previous) rows[index] = previous;
+        else rows.splice(index, 1);
+      } else {
+        this.presentedRows.set(item.key, item);
+      }
+    }
+    this.queueNextPoint();
     // Keep each group's existing session order; only completed sessions move above active ones.
     rows.sort((a, b) => Number(b.tone === 'done') - Number(a.tone === 'done'));
     if (this.notice) {
@@ -452,8 +473,6 @@ export class AgentCompanionController {
         this.sessionRows.set(item.key, row);
       }
       const text = `${icons[item.tone]} ${item.label}：${item.detail}`;
-      const changed = row.dataset.tone !== item.tone || row.firstElementChild!.textContent !== text
-        || row.lastElementChild!.textContent !== item.children;
       row.dataset.tone = item.tone;
       if (row.firstElementChild!.textContent !== text) row.firstElementChild!.textContent = text;
       if (row.lastElementChild!.textContent !== item.children) row.lastElementChild!.textContent = item.children;
@@ -467,10 +486,11 @@ export class AgentCompanionController {
         ], { duration: 180, easing: 'ease-out' });
         animation.id = 'agent-row-enter';
       }
-      if (changed && item.key === updatedKey) this.queuePointAtRow(row);
     });
     if (!rows.length) {
-      this.hideBubble();
+      // A new row may be waiting for the previous gesture; keep its presentation queued.
+      if (this.pendingPointKeys.size) el.classList.add('hidden');
+      else this.hideBubble();
       return;
     }
     el.classList.remove('hidden');
@@ -498,36 +518,49 @@ export class AgentCompanionController {
     }
   }
 
-  /** Agent-specific target selection; the gesture itself lives in the renderers. */
-  private queuePointAtRow(row: HTMLDivElement, minDelayMs = 0): void {
-    this.pendingPointRow = row;
-    if (this.pointTimer !== null || this.pointFrame !== null) return;
-    const delay = Math.max(minDelayMs, this.lastPointAt + 1600 - performance.now(), this.realUserInputUntil - performance.now());
+  /** Publish text, start the paw, and highlight together before the next browser paint. */
+  private queueNextPoint(minDelayMs = 0): void {
+    if (!this.pendingPointKeys.size || this.pointTimer !== null || this.pointFrame !== null) return;
+    const delay = Math.max(minDelayMs, this.lastPointAt + 1600 - performance.now());
     this.pointTimer = window.setTimeout(() => {
       this.pointTimer = null;
       this.pointFrame = requestAnimationFrame(() => {
         this.pointFrame = null;
-        const targetRow = this.pendingPointRow;
-        this.pendingPointRow = null;
+        if (this.privacyPaused) return;
+        // Refresh expiry and coalesced content before selecting the next pending session.
+        this.renderSessionRows(performance.now());
+        if (this.pointTimer !== null) window.clearTimeout(this.pointTimer);
+        this.pointTimer = null;
+        const key = this.pendingPointKeys.values().next().value;
+        if (!key) return;
         const target = this.getTarget();
-        if (this.privacyPaused || !target || !targetRow?.isConnected || this.bubbleEl?.classList.contains('hidden')) return;
+        if (!target) {
+          this.queueNextPoint(200);
+          return;
+        }
         this.releaseAllVirtualKeys();
         this.pointingTarget?.cancelPointing();
         const started = target.triggerPointAt(() => {
-          if (!targetRow.isConnected || this.privacyPaused || this.bubbleEl?.classList.contains('hidden')) return null;
-          const rect = targetRow.getBoundingClientRect();
+          const row = this.sessionRows.get(key);
+          if (!row?.isConnected || this.privacyPaused || this.bubbleEl?.classList.contains('hidden')) return null;
+          const rect = row.getBoundingClientRect();
           return rect.width > 0 && rect.height > 0 ? { x: rect.left + rect.width * 0.7, y: rect.bottom } : null;
-        }, POINT_DURATION_MS);
+        }, POINT_DURATION_MS, 'notification');
         if (started === false) {
-          // A held mouse button/modifier may outlast the input cooldown. Retry after release.
-          this.queuePointAtRow(targetRow, 200);
+          // Retry as one presentation if the renderer is temporarily unavailable.
+          this.queueNextPoint(200);
           return;
         }
         this.pointingTarget = target;
         this.lastPointAt = performance.now();
         this.pointingUntil = this.lastPointAt + POINT_DURATION_MS;
+        this.pendingPointKeys.delete(key);
+        this.renderSessionRows(this.lastPointAt, undefined, key);
+        const targetRow = this.sessionRows.get(key)!;
         this.highlightedRow?.classList.remove('agent-session-pointing');
         if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);
+        // Restart even when this row's previous gesture was interrupted.
+        void targetRow.offsetWidth;
         this.highlightedRow = targetRow;
         targetRow.classList.add('agent-session-pointing');
         this.highlightTimer = window.setTimeout(() => {
@@ -544,7 +577,7 @@ export class AgentCompanionController {
     if (this.pointFrame !== null) cancelAnimationFrame(this.pointFrame);
     if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);
     this.pointTimer = this.pointFrame = this.highlightTimer = null;
-    this.pendingPointRow = null;
+    this.pendingPointKeys.clear();
     this.highlightedRow?.classList.remove('agent-session-pointing');
     this.highlightedRow = null;
     this.pointingTarget?.cancelPointing();
@@ -578,6 +611,7 @@ export class AgentCompanionController {
     this.seenEvents.clear();
     for (const row of this.sessionRows.values()) row.remove();
     this.sessionRows.clear();
+    this.presentedRows.clear();
     this.notice = null;
     this.activeStatus = 'idle';
   }

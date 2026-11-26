@@ -6,7 +6,7 @@ import {
   type CatSkinConfig,
 } from './catSkins';
 import type { KeyboardLayoutId } from './keyboardLayout';
-import { PointingAction, type PointTargetSource } from './pointingAction';
+import { PointingAction, type PointingPriority, type PointTargetSource } from './pointingAction';
 import type { KeyboardOrientation, TailKeyMode } from './catEngine';
 import { DEFAULT_TAIL_KEY_IDS } from './catEngine';
 import { catAudio } from './audio';
@@ -2051,11 +2051,12 @@ export class KuroCatEngine3D {
   }
 
   /** Reusable right-paw gesture, using viewport CSS pixels in both renderers. */
-  public triggerPointAt(target: PointTargetSource, durationMs?: number): boolean {
-    if (this.privacyMode || this.paws.L.down || this.paws.R.down || this.leftMouseDown || this.rightMouseDown) return false;
+  public triggerPointAt(target: PointTargetSource, durationMs?: number, priority: PointingPriority = 'normal'): boolean {
+    if (this.privacyMode || (priority === 'normal'
+      && (this.paws.L.down || this.paws.R.down || this.leftMouseDown || this.rightMouseDown))) return false;
     this.wake('gentle');
     this.wakeAt = -100;
-    this.pointing.start(target, durationMs);
+    this.pointing.start(target, durationMs, performance.now(), priority);
     this.wakeRendering();
     return true;
   }
@@ -2127,7 +2128,7 @@ export class KuroCatEngine3D {
   }
 
   public onKeyDown(vk: number, repeat = false): void {
-    this.cancelPointing();
+    this.pointing.cancelForInput();
     if (this.privacyMode) {
       if (!repeat) {
         this.sSquash.kick(0.25);
@@ -2247,7 +2248,7 @@ export class KuroCatEngine3D {
   }
 
   public onMouseDown(btn: string): void {
-    this.cancelPointing();
+    this.pointing.cancelForInput();
     this.wake('abrupt');
     this.lastMouse = this.elapsed;
     this.paws.L.lastActive = this.elapsed;

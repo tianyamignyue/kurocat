@@ -9,7 +9,7 @@ import {
   resolveKeyByVk,
 } from './keyboardLayout';
 import { catAudio } from './audio';
-import { PointingAction, type PointingSample, type PointTarget, type PointTargetSource } from './pointingAction';
+import { PointingAction, type PointingSample, type PointTarget, type PointingPriority, type PointTargetSource } from './pointingAction';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
 
@@ -1159,12 +1159,13 @@ export class KuroCatEngine {
   }
 
   /** Reusable right-paw gesture. Coordinates are viewport CSS pixels, not keyboard units. */
-  public triggerPointAt(target: PointTargetSource, durationMs?: number): boolean {
-    if (this.privacyMode || this.heldKeys.size > 0 || this.mouseLeftDown || this.mouseRightDown || this.mouseMiddleDown) return false;
+  public triggerPointAt(target: PointTargetSource, durationMs?: number, priority: PointingPriority = 'normal'): boolean {
+    if (this.privacyMode || (priority === 'normal'
+      && (this.heldKeys.size > 0 || this.mouseLeftDown || this.mouseRightDown || this.mouseMiddleDown))) return false;
     const now = performance.now();
     this.wakeCat(now, 'gentle');
     this.wakeAt = -10000;
-    this.pointing.start(target, durationMs, now);
+    this.pointing.start(target, durationMs, now, priority);
     this.wakeRendering(now);
     return true;
   }
@@ -1226,7 +1227,7 @@ export class KuroCatEngine {
   // ---- Input event handlers ----
 
   public onKeyDown(vk: number, repeat: boolean): void {
-    this.cancelPointing();
+    this.pointing.cancelForInput();
     if (this.privacyMode) {
       if (!repeat) this.onPrivacyTyping();
       return;
@@ -1557,7 +1558,7 @@ export class KuroCatEngine {
   }
 
   public onMouseDown(button: string): void {
-    this.cancelPointing();
+    this.pointing.cancelForInput();
     const now = performance.now();
     this.wakeCat(now, 'abrupt');
     this.squashSpring.kick(1.2);

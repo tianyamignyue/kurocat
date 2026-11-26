@@ -3,8 +3,9 @@ export interface PointTarget { x: number; y: number }
 export type PointTargetSource = PointTarget | (() => PointTarget | null);
 export interface PointingSample { point: PointTarget; weight: number }
 
+export type PointingPriority = 'normal' | 'notification';
 export interface PointingTarget {
-  triggerPointAt(target: PointTargetSource, durationMs?: number): boolean;
+  triggerPointAt(target: PointTargetSource, durationMs?: number, priority?: PointingPriority): boolean;
   cancelPointing(): void;
 }
 
@@ -14,15 +15,21 @@ export const POINT_DURATION_MS = 1100;
 export class PointingAction {
   private source: PointTargetSource | null = null;
   private startedAt = 0;
+  private priority: PointingPriority = 'normal';
   private durationMs = POINT_DURATION_MS;
 
-  public start(source: PointTargetSource, durationMs = POINT_DURATION_MS, now = performance.now()): void {
+  public start(source: PointTargetSource, durationMs = POINT_DURATION_MS, now = performance.now(), priority: PointingPriority = 'normal'): void {
     this.source = typeof source === 'function' ? source : { ...source };
     this.startedAt = now;
+    this.priority = priority;
     this.durationMs = Number.isFinite(durationMs) ? Math.max(600, Math.min(3000, durationMs)) : POINT_DURATION_MS;
   }
 
   public cancel(): void { this.source = null; }
+
+  public cancelForInput(): void {
+    if (this.priority !== 'notification') this.cancel();
+  }
 
   public sample(now = performance.now()): PointingSample | null {
     if (!this.source) return null;
