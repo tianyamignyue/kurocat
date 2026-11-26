@@ -1751,10 +1751,17 @@ export class KuroCatEngine3D {
     const w = Math.max(1, parent ? parent.clientWidth : this.canvas.clientWidth || 640);
     const petHeight = parseFloat(getComputedStyle(this.canvas).getPropertyValue('--agent-pet-height'));
     const h = Math.max(1, petHeight || (parent ? parent.clientHeight : this.canvas.clientHeight || 420));
+    const size = this.renderer.getSize(new THREE.Vector2());
+    // Agent headroom changes the window, not the pet viewport. setSize clears even at the same size.
+    if (size.x === w && size.y === h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.lastCamKey = '';
+    if (this.rafId !== null || this.idleTimer !== null) {
+      this.renderer.render(this.scene, this.camera);
+      this.wakeRendering();
+    }
   }
 
   public start(): void {

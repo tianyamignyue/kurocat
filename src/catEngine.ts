@@ -908,8 +908,16 @@ export class KuroCatEngine {
     const dpr = Math.max(window.devicePixelRatio || 1, 1);
     const cssW = Math.max(1, this.embedded ? (this.canvas.clientWidth || 420) : window.innerWidth);
     const cssH = Math.max(1, this.embedded ? (this.canvas.clientHeight || 440) : window.innerHeight);
-    this.canvas.width = Math.round(cssW * dpr);
-    this.canvas.height = Math.round(cssH * dpr);
+    const width = Math.round(cssW * dpr);
+    const height = Math.round(cssH * dpr);
+    if (this.canvas.width === width && this.canvas.height === height) return;
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+    // Resizing clears Canvas 2D too; refill it before the browser presents the resized window.
+    if (this.rafId !== null || this.idleFrameTimer !== null) {
+      this.render();
+      this.onAfterRender?.();
+    }
     this.wakeRendering();
   }
 
