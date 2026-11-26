@@ -1,3 +1,4 @@
+import { PawForeground } from './pawForeground';
 import {
   KEYBOARD_KEYS_65,
   KEYBOARD_KEYS_108,
@@ -831,6 +832,7 @@ export class KuroCatEngine {
   // Paws & continuous held-key tracking (Fixes #3)
   private leftPaw: PawState;
   private rightPaw: PawState;
+  private readonly foreground = new PawForeground();
   private readonly pointing = new PointingAction();
   private pointSample: PointingSample | null = null;
   private lastSpacePaw: 'left' | 'right' = 'left';
@@ -1173,6 +1175,7 @@ export class KuroCatEngine {
   public cancelPointing(): void {
     this.pointing.cancel();
     this.pointSample = null;
+    this.foreground.clear();
   }
 
   private pointToLogical(point: PointTarget): Vec2 {
@@ -2437,6 +2440,9 @@ export class KuroCatEngine {
     ctx.translate(offsetX, offsetY);
     ctx.scale(uniformScale, uniformScale);
 
+    const foreground = this.pointSample ? this.foreground.begin(this.canvas) : null;
+    if (foreground) foreground.setTransform(ctx.getTransform());
+    else this.foreground.clear();
     const breathFreq = 2.1 - this.sleepAmount * 0.95;
     const breath = Math.sin(this.elapsed * breathFreq) * (1.0 + this.sleepAmount * 0.65);
     const purrShift = this.squintAmount > 0.4 ? Math.sin(this.elapsed * 22) * 0.45 * this.squintAmount : 0;
@@ -2447,7 +2453,7 @@ export class KuroCatEngine {
       this.dafeiyu.renderBody(ctx, now, layout);
       this.drawMiniMouse(ctx);
       this.drawKeyboard(ctx);
-      this.dafeiyu.renderForeground(ctx, this.lastDt, now, layout);
+      this.dafeiyu.renderForeground(ctx, this.lastDt, now, layout, foreground);
       if (this.showKeyBubbles && !this.privacyMode) {
         this.drawKeyBubbles(ctx);
         this.drawMouseBadges(ctx);
@@ -2469,6 +2475,9 @@ export class KuroCatEngine {
     // Layer 4: True-scale velvety cat paws (tapered idle legs / planted diagonal mouse support leg / bent curled chest paw / plump round poking paw!)
     this.drawPaw(ctx, this.leftPaw, breath);
     this.drawPaw(ctx, this.rightPaw, breath);
+    if (foreground) {
+      this.drawPaw(foreground, this.pointSample && this.pointSample.gesture !== 'point' ? this.leftPaw : this.rightPaw, breath);
+    }
 
     // Layer 4.5: Alive cat comic FX (anger 💢 mark, tail-slam starburst & dust puffs, sleepy Zzz bubbles)
     this.drawCatAliveFx(ctx, performance.now(), breath);

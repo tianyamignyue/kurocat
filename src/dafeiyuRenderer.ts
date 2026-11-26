@@ -855,6 +855,7 @@ export class DaFeiYuRenderer {
     dt: number,
     now: number,
     layout: DaFeiYuLayout,
+    foreground: CanvasRenderingContext2D | null,
   ): void {
     const g = this.computeGeom(now, layout);
     const shL = g.spritePointToWorld(0.39, 0.653);
@@ -992,6 +993,13 @@ export class DaFeiYuRenderer {
       layout.pointing?.gesture === 'point' ? 105 : mouseMode ? 86 : 72,
     );
 
+    if (foreground && layout.pointing) {
+      const left = sweeping;
+      const hand = left ? this.leftHand : this.rightHand;
+      const shoulder = left ? shL : shR;
+      this.drawChubbyArm(foreground, shoulder.x, shoulder.y, hand.x, hand.y,
+        left ? 'left' : 'right', hand.squash, left ? 96 : 105);
+    }
     // 4) Water droplets & hearts
     for (const p of this.particles) {
       ctx.save();

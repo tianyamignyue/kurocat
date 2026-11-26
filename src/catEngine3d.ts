@@ -1,3 +1,4 @@
+import { PawForeground } from './pawForeground';
 import * as THREE from 'three';
 import {
   resolveCatContour,
@@ -734,6 +735,7 @@ export class KuroCatEngine3D {
   private headRot = { pitch: -0.04, yaw: 0, roll: 0 };
 
   private paws: { L: PawTrack3D; R: PawTrack3D };
+  private readonly foreground = new PawForeground();
   private readonly pointing = new PointingAction();
   private readonly pointPlane = new THREE.Plane();
   private readonly pointShoulder = new THREE.Vector3();
@@ -1118,6 +1120,9 @@ export class KuroCatEngine3D {
 
       const tuckArc = new THREE.Mesh();
       tuckArc.visible = false;
+      // An isolated pass preserves self-occlusion of the limb, paw and toes.
+      const layer = s < 0 ? 1 : 2;
+      for (const mesh of [limb.fill.mesh, ...limb.caps, paw, toes]) mesh.layers.enable(layer);
       this.scene.add(paw);
       this.arms.push({
         s,
@@ -1855,7 +1860,7 @@ export class KuroCatEngine3D {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
     this.update(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.renderPet();
 
     if (this.rafId !== frameId) return;
 
@@ -2065,7 +2070,32 @@ export class KuroCatEngine3D {
     return true;
   }
 
-  public cancelPointing(): void { this.pointing.cancel(); }
+  public cancelPointing(): void {
+    this.pointing.cancel();
+    this.foregroundLayer = 0;
+    this.foreground.clear();
+  }
+
+  private foregroundLayer = 0;
+
+  private renderPet(): void {
+    if (this.foregroundLayer) {
+      const overlay = this.foreground.begin(this.canvas);
+      if (overlay) {
+        const mask = this.camera.layers.mask;
+        this.camera.layers.set(this.foregroundLayer);
+        try {
+          this.renderer.render(this.scene, this.camera);
+          overlay.drawImage(this.canvas, 0, 0);
+        } finally {
+          this.camera.layers.mask = mask;
+        }
+      }
+    } else {
+      this.foreground.clear();
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
 
   public triggerCuriousDemo(durSec = 3.6): void {
     this.wake('gentle');
@@ -2484,6 +2514,7 @@ export class KuroCatEngine3D {
     this.elapsed += dt;
     const t = this.elapsed;
     const pointing = this.pointing.sample();
+    this.foregroundLayer = pointing ? (pointing.gesture !== 'point' ? 1 : 2) : 0;
     const pointWeight = pointing?.weight ?? 0;
 
     // 1) Camera smooth 360° turntable framing (skip redundant lookAt matrix rebuild when static)
