@@ -1,4 +1,5 @@
 import type { KeyboardLayoutId } from './keyboardLayout';
+import type { PointingSample } from './pointingAction';
 import idleUrl from './assets/dafeiyu/notail_idle.png';
 import blinkUrl from './assets/dafeiyu/notail_blink.png';
 import shyUrl from './assets/dafeiyu/notail_shy.png';
@@ -23,6 +24,7 @@ export interface DaFeiYuLayout {
   privacyMode: boolean;
   privacyTypingAt: number;
   keyboardLayout: KeyboardLayoutId;
+  pointing: PointingSample | null;
 }
 
 interface HandState {
@@ -943,6 +945,15 @@ export class DaFeiYuRenderer {
       }
     }
 
+    if (layout.pointing && !layout.privacyMode) {
+      const { point, weight } = layout.pointing;
+      const dx = point.x - shR.x;
+      const dy = point.y - shR.y;
+      const reach = Math.min(1, 96 / Math.max(1, Math.hypot(dx, dy)));
+      const x = dy < -30 ? Math.max(shR.x + 22, shR.x + dx * reach) : shR.x + dx * reach;
+      rTargetX += (x - rTargetX) * weight;
+      rTargetY += (shR.y + dy * reach - rTargetY) * weight;
+    }
     const hLerp = 1 - Math.exp(-26 * dt);
     this.leftHand.x += (lTargetX - this.leftHand.x) * hLerp;
     this.leftHand.y += (lTargetY - this.leftHand.y) * hLerp;
@@ -970,7 +981,7 @@ export class DaFeiYuRenderer {
       this.rightHand.y,
       'right',
       this.rightHand.squash,
-      mouseMode ? 86 : 72,
+      layout.pointing ? 105 : mouseMode ? 86 : 72,
     );
 
     // 4) Water droplets & hearts

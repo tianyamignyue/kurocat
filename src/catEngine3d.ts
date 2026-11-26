@@ -6,6 +6,7 @@ import {
   type CatSkinConfig,
 } from './catSkins';
 import type { KeyboardLayoutId } from './keyboardLayout';
+import { PointingAction, type PointTargetSource } from './pointingAction';
 import type { KeyboardOrientation, TailKeyMode } from './catEngine';
 import { DEFAULT_TAIL_KEY_IDS } from './catEngine';
 import { catAudio } from './audio';
@@ -733,6 +734,15 @@ export class KuroCatEngine3D {
   private headRot = { pitch: -0.04, yaw: 0, roll: 0 };
 
   private paws: { L: PawTrack3D; R: PawTrack3D };
+  private readonly pointing = new PointingAction();
+  private readonly pointPlane = new THREE.Plane();
+  private readonly pointShoulder = new THREE.Vector3();
+  private readonly pointWorld = new THREE.Vector3();
+  private readonly pointAim = new THREE.Vector3();
+  private readonly pointNormal = new THREE.Vector3();
+  private readonly pointNdc = new THREE.Vector2();
+  private readonly pointRotation = new THREE.Quaternion();
+  private readonly pawForward = new THREE.Vector3(0, 0, 1);
   private tailTap = {
     keyId: null as string | null,
     t0: -100,
@@ -1755,6 +1765,7 @@ export class KuroCatEngine3D {
   }
 
   public stop(): void {
+    this.cancelPointing();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -1899,6 +1910,7 @@ export class KuroCatEngine3D {
   };
 
   public setCatSkin(skin: CatSkinConfig): void {
+    this.cancelPointing();
     this.currentSkin = skin;
     this.applyContourGeometry(skin);
     const p = resolveFurPalette3D(skin, this.renderStyle);
@@ -1966,6 +1978,7 @@ export class KuroCatEngine3D {
   }
 
   public setKeyboardConfig(layout: KeyboardLayoutId, orient: KeyboardOrientation): void {
+    this.cancelPointing();
     this.desk.rebuildBoard(layout, orient);
     this.paws.L.keyId = null;
     this.paws.R.keyId = null;
@@ -2005,6 +2018,7 @@ export class KuroCatEngine3D {
   }
 
   public setPrivacyMode(active: boolean): void {
+    if (active) this.cancelPointing();
     this.privacyMode = active;
     if (active) {
       this.desk.releaseAllKeys();
@@ -2027,6 +2041,17 @@ export class KuroCatEngine3D {
     this.orbitElevTarget = 24.5;
     this.wakeRendering();
   }
+
+  /** Reusable right-paw gesture, using viewport CSS pixels in both renderers. */
+  public triggerPointAt(target: PointTargetSource, durationMs?: number): void {
+    if (this.privacyMode || this.paws.L.down || this.paws.R.down || this.leftMouseDown || this.rightMouseDown) return;
+    this.wake('gentle');
+    this.wakeAt = -100;
+    this.pointing.start(target, durationMs);
+    this.wakeRendering();
+  }
+
+  public cancelPointing(): void { this.pointing.cancel(); }
 
   public triggerCuriousDemo(durSec = 3.6): void {
     this.wake('gentle');
@@ -2051,6 +2076,7 @@ export class KuroCatEngine3D {
   }
 
   public triggerSleepDemo(): void {
+    this.cancelPointing();
     this.isCross = false;
     this.annoy = 0;
     this.curiousUntil = -100;
@@ -2092,6 +2118,7 @@ export class KuroCatEngine3D {
   }
 
   public onKeyDown(vk: number, repeat = false): void {
+    this.cancelPointing();
     if (this.privacyMode) {
       if (!repeat) {
         this.sSquash.kick(0.25);
@@ -2211,6 +2238,7 @@ export class KuroCatEngine3D {
   }
 
   public onMouseDown(btn: string): void {
+    this.cancelPointing();
     this.wake('abrupt');
     this.lastMouse = this.elapsed;
     this.paws.L.lastActive = this.elapsed;
@@ -2441,6 +2469,8 @@ export class KuroCatEngine3D {
   private update(dt: number): void {
     this.elapsed += dt;
     const t = this.elapsed;
+    const pointing = this.pointing.sample();
+    const pointWeight = pointing?.weight ?? 0;
 
     // 1) Camera smooth 360° turntable framing (skip redundant lookAt matrix rebuild when static)
     const az = (this.sOrbitAz.step(this.orbitAzimuthTarget, dt) * Math.PI) / 180;
@@ -2588,6 +2618,14 @@ export class KuroCatEngine3D {
     this.bend.squash = this.sSquash.step(targetSquash, dt);
     this.bend.bellySwell = this.sleepAmt * 0.095 + (typingActive ? 0.035 : 0);
 
+    if (pointing) {
+      const rect = this.canvas.getBoundingClientRect();
+      this.pointNdc.set(
+        (pointing.point.x - rect.left) / Math.max(1, rect.width) * 2 - 1,
+        1 - (pointing.point.y - rect.top) / Math.max(1, rect.height) * 2,
+      );
+    }
+
     // 5) Head pose & silky eye tracking
     const gx = Math.tanh(this.cursorNdc.x * 1.45);
     const gy = Math.tanh(this.cursorNdc.y * 1.35);
@@ -2633,6 +2671,13 @@ export class KuroCatEngine3D {
     if (cross > 0.05) {
       targetYaw = mix(targetYaw, this.crossHuffDir * 0.20, cross * 0.65);
       targetGazeX = mix(targetGazeX, this.crossHuffDir * 0.72, cross * 0.65);
+    }
+
+    if (pointing) {
+      targetYaw = mix(targetYaw, clamp(this.pointNdc.x, -1, 1) * 0.25, pointWeight);
+      targetPitch = mix(targetPitch, -0.04 - clamp(this.pointNdc.y, -1, 1) * 0.20, pointWeight);
+      targetGazeX = mix(targetGazeX, clamp(this.pointNdc.x, -1, 1), pointWeight);
+      targetGazeY = mix(targetGazeY, clamp(this.pointNdc.y, -1, 1), pointWeight);
     }
 
     const wakeEl = t - this.wakeAt;
@@ -2821,16 +2866,35 @@ export class KuroCatEngine3D {
       (u) => mix(0.068, 0.044, u) * fluffyMul * (1 - 0.12 * Math.sin(u * Math.PI)),
     );
 
+    if (pointing) {
+      this.attachLocal(this.tmpPawLocal.set(0.54, 0.78, 0.22), this.pointShoulder);
+      this.camera.getWorldDirection(this.pointNormal);
+      this.pointPlane.setFromNormalAndCoplanarPoint(this.pointNormal, this.pointShoulder);
+      this.raycaster.setFromCamera(this.pointNdc, this.camera);
+      if (!this.raycaster.ray.intersectPlane(this.pointPlane, this.pointWorld)) this.pointWorld.copy(this.pointShoulder);
+      this.pointAim.copy(this.pointWorld);
+      this.pointWorld.sub(this.pointShoulder).clampLength(0, 1.10).add(this.pointShoulder);
+      if (this.pointWorld.y > this.pointShoulder.y + 0.3) {
+        this.pointWorld.x = Math.max(this.pointShoulder.x + 0.20, this.pointWorld.x);
+      }
+    }
+
     // 9) Sleek Unified KuroCat Arms + Cozy Tucked Idle Belly Paws!
     const updatePaw = (paw: PawTrack3D, isLeft: boolean) => {
       const activeForMouse = isLeft && mousing;
       const activeForKey = Boolean(paw.keyId && (paw.down || t - paw.t0 < 0.52)) && !this.asleep && !this.privacyMode;
-      const wantTuck = !activeForMouse && !activeForKey ? 1 : 0;
+      const wantTuck = !isLeft && pointing ? 1 - pointWeight : !activeForMouse && !activeForKey ? 1 : 0;
       paw.tuckWeight += (wantTuck - paw.tuckWeight) * approach(wantTuck ? 6.5 : 22, dt);
 
       this.tmpPawLocal.set(paw.side * 0.24, 0.16 - this.sleepAmt * 0.06, 0.54);
       const tuckHome = this.attachLocal(this.tmpPawLocal, this.tmpV3);
 
+      if (!isLeft && pointing) {
+        const goal = this.tmpV1.copy(tuckHome).lerp(this.pointWorld, pointWeight);
+        paw.pos.copy(paw.spring.step(goal, dt));
+        paw.last.copy(paw.pos);
+        return;
+      }
       if (activeForMouse) {
         const mt = this.desk.mouseTopWorld(this.tmpV1);
         paw.pos.copy(paw.spring.step(mt, dt));
@@ -2883,6 +2947,10 @@ export class KuroCatEngine3D {
         mix(0.12, 0.02, tuck),
       );
       arm.c2.copy(arm.shoulder).lerp(arm.hand, 0.72).add(this.tmpArmOff);
+      if (arm.s > 0 && pointing) {
+        arm.c1.x += 0.18 * pointWeight;
+        arm.c2.x += 0.12 * pointWeight;
+      }
 
       arm.limb.update(
         (u, out) => {
@@ -2904,6 +2972,15 @@ export class KuroCatEngine3D {
       arm.paw.position.set(arm.hand.x, arm.hand.y - 0.010, arm.hand.z + 0.014);
       arm.paw.scale.set(0.126 * pawScale, 0.080 * pawScale, 0.118 * pawScale);
       arm.paw.rotation.y = Math.atan2(arm.hand.x - arm.c2.x, Math.max(0.1, arm.hand.z - arm.c2.z)) * 0.42;
+      // Reset tilt every frame so an interrupted gesture never leaves a rotated paw.
+      arm.paw.rotation.x = 0;
+      arm.paw.rotation.z = 0;
+      if (arm.s > 0 && pointing) {
+        this.tmpV1.copy(this.pointAim).sub(arm.hand).normalize();
+        this.pointRotation.setFromUnitVectors(this.pawForward, this.tmpV1);
+        arm.paw.quaternion.slerp(this.pointRotation, pointWeight);
+        arm.paw.scale.z *= 1 + 0.16 * pointWeight;
+      }
     }
 
     // 10) Floating Key Bubbles, Anger Mark 💢 & Sleep Zzz FX

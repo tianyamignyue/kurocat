@@ -9,6 +9,7 @@ import {
   resolveKeyByVk,
 } from './keyboardLayout';
 import { catAudio } from './audio';
+import { PointingAction, type PointingSample, type PointTarget, type PointTargetSource } from './pointingAction';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
 
@@ -55,7 +56,7 @@ interface SmearFrame {
   alpha: number;
 }
 
-type PawMode = 'idle' | 'curled' | 'poke' | 'mouse';
+type PawMode = 'idle' | 'curled' | 'poke' | 'mouse' | 'point';
 
 interface PawState {
   side: 'left' | 'right';
@@ -276,6 +277,7 @@ export class KuroCatEngine {
   private lastDt = 1 / 60;
 
   public setPrivacyMode(active: boolean): void {
+    if (active) this.cancelPointing();
     this.wakeRendering();
     this.privacyMode = active;
     this.dafeiyu.onPrivacyModeChanged(active);
@@ -602,6 +604,7 @@ export class KuroCatEngine {
   }
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
+    this.cancelPointing();
     if (breedId !== 'dafeiyu' && this.catBreed === 'dafeiyu') {
       this.dafeiyu.releaseSprites();
     }
@@ -635,6 +638,7 @@ export class KuroCatEngine {
   }
 
   public setKeyboardConfig(layout: KeyboardLayoutId, orientation: KeyboardOrientation): void {
+    this.cancelPointing();
     const nextLayout: KeyboardLayoutId = normalizeKeyboardLayout(layout);
     const nextOrientation: KeyboardOrientation = orientation === 'viewer' ? 'viewer' : 'cat';
     const layoutChanged = this.keyboardLayout !== nextLayout;
@@ -685,6 +689,7 @@ export class KuroCatEngine {
       privacyMode: this.privacyMode,
       privacyTypingAt: this.privacyTypingAt,
       keyboardLayout: this.keyboardLayout,
+      pointing: this.pointSample ? { ...this.pointSample, point: this.pointToLogical(this.pointSample.point) } : null,
     };
   }
 
@@ -826,6 +831,8 @@ export class KuroCatEngine {
   // Paws & continuous held-key tracking (Fixes #3)
   private leftPaw: PawState;
   private rightPaw: PawState;
+  private readonly pointing = new PointingAction();
+  private pointSample: PointingSample | null = null;
   private lastSpacePaw: 'left' | 'right' = 'left';
   private heldKeys = new Map<
     number,
@@ -915,6 +922,7 @@ export class KuroCatEngine {
   }
 
   public stop(): void {
+    this.cancelPointing();
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     if (this.idleFrameTimer !== null) window.clearTimeout(this.idleFrameTimer);
     this.rafId = null;
@@ -1102,6 +1110,7 @@ export class KuroCatEngine {
 
   /** Interactive demo trigger: immediately curls into sleepy loaf with floating Zzz! */
   public triggerSleepDemo(): void {
+    this.cancelPointing();
     const now = performance.now();
     this.wakeRendering(now);
     this.isCross = false;
@@ -1135,9 +1144,34 @@ export class KuroCatEngine {
 
   /** AI Companion trigger: playful single tail pat on Enter/Space. */
   public triggerTailPatDemo(): void {
+    this.cancelPointing();
     const vk = 0x0d;
     this.onKeyDown(vk, false);
     window.setTimeout(() => this.onKeyUp(vk), 170);
+  }
+
+  /** Reusable right-paw gesture. Coordinates are viewport CSS pixels, not keyboard units. */
+  public triggerPointAt(target: PointTargetSource, durationMs?: number): void {
+    if (this.privacyMode || this.heldKeys.size > 0 || this.mouseLeftDown || this.mouseRightDown || this.mouseMiddleDown) return;
+    const now = performance.now();
+    this.wakeCat(now, 'gentle');
+    this.wakeAt = -10000;
+    this.pointing.start(target, durationMs, now);
+    this.wakeRendering(now);
+  }
+
+  public cancelPointing(): void {
+    this.pointing.cancel();
+    this.pointSample = null;
+  }
+
+  private pointToLogical(point: PointTarget): Vec2 {
+    const rect = this.canvas.getBoundingClientRect();
+    const view = this.getViewportTransform();
+    return {
+      x: ((point.x - rect.left) * this.canvas.width / Math.max(1, rect.width) - view.offsetX) / Math.max(0.001, view.uniformScale),
+      y: ((point.y - rect.top) * this.canvas.height / Math.max(1, rect.height) - view.offsetY) / Math.max(0.001, view.uniformScale),
+    };
   }
 
   // ---- Flexible spine coordinate system (exact match to measured 0.3s -> 2.2s shear!) ----
@@ -1183,6 +1217,7 @@ export class KuroCatEngine {
   // ---- Input event handlers ----
 
   public onKeyDown(vk: number, repeat: boolean): void {
+    this.cancelPointing();
     if (this.privacyMode) {
       if (!repeat) this.onPrivacyTyping();
       return;
@@ -1513,6 +1548,7 @@ export class KuroCatEngine {
   }
 
   public onMouseDown(button: string): void {
+    this.cancelPointing();
     const now = performance.now();
     this.wakeCat(now, 'abrupt');
     this.squashSpring.kick(1.2);
@@ -1781,6 +1817,7 @@ export class KuroCatEngine {
   // ---- Simulation update ----
 
   private update(dt: number, now: number): void {
+    this.pointSample = this.pointing.sample(now);
     this.elapsed += dt;
 
     // Cross-platform lost-MouseUp safety fallback (Fixes #4 on macOS/Linux/web; Windows also reconciles via GetAsyncKeyState)
@@ -2007,8 +2044,12 @@ export class KuroCatEngine {
     // Stable neutral eye reference (no feedback wobble when spine leans toward the mouse!)
     const eyeRefRelX = this.catCenterX / this.logicalW;
     const eyeRefRelY = (this.catTopY + 0.24 * this.catHeight) / this.logicalH;
-    const rawDx = this.cursorRelX - eyeRefRelX;
-    const rawDy = this.cursorRelY - eyeRefRelY;
+    const pointAim = this.pointSample ? this.pointToLogical(this.pointSample.point) : null;
+    const pointWeight = this.pointSample?.weight ?? 0;
+    const gazeX = this.cursorRelX * (1 - pointWeight) + (pointAim ? pointAim.x / this.logicalW : 0) * pointWeight;
+    const gazeY = this.cursorRelY * (1 - pointWeight) + (pointAim ? pointAim.y / this.logicalH : 0) * pointWeight;
+    const rawDx = gazeX - eyeRefRelX;
+    const rawDy = gazeY - eyeRefRelY;
     // Smooth asymptotic curve (-1..+1): responsive near the face, buttery easing across the whole screen (zero hard kink!)
     const gx = Math.tanh(rawDx * 2.15);
     const gy = Math.tanh(rawDy * 2.05);
@@ -2272,8 +2313,22 @@ export class KuroCatEngine {
     const liveMouseX = this.mouseBaseX + this.mouseOffsetX;
     const liveMouseY = this.mouseBaseY + this.mouseOffsetY;
     const heldKey = this.latestHeldKeyFor(paw.side);
+    const pointing = paw.side === 'right' ? this.pointSample : null;
+    if (!pointing && paw.mode === 'point') paw.mode = 'idle';
 
-    if (paw.mode === 'mouse') {
+    if (pointing) {
+      const shoulder = this.getLiveShoulder(paw, 0);
+      const aim = this.pointToLogical(pointing.point);
+      const dx = aim.x - shoulder.x;
+      const dy = aim.y - shoulder.y;
+      const reach = Math.min(1, 118 / Math.max(1, Math.hypot(dx, dy)));
+      // Raise beside the face, keeping the soft arm out of the eyes.
+      const x = dy < -35 ? Math.max(shoulder.x + 24, shoulder.x + dx * reach) : shoulder.x + dx * reach;
+      const y = shoulder.y + dy * reach;
+      const rest = this.getLiveCurledPawPos(paw, 0);
+      paw.mode = 'point';
+      paw.target = { x: rest.x + (x - rest.x) * pointing.weight, y: rest.y + (y - rest.y) * pointing.weight };
+    } else if (paw.mode === 'mouse') {
       const isCatFacing = this.keyboardOrientation === 'cat';
       const lrBias = this.mouseLeftPress - this.mouseRightPress;
       const anyClickPress = Math.max(this.mouseLeftPress, this.mouseRightPress, this.mouseMiddlePress);
