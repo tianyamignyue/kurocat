@@ -14,11 +14,28 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const SERVER_NAME: &str = "kurocat";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentIdentity {
+    #[serde(default, alias = "session_id", alias = "thread-id", alias = "thread_id", alias = "conversation_id", skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, alias = "agent_id", skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, alias = "parent_agent_id", skip_serializing_if = "Option::is_none")]
+    pub parent_agent_id: Option<String>,
+    #[serde(default, alias = "event_id", skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<String>,
+}
+
 /// Real-time AI Coding Companion / pet interaction payload broadcast to both the desktop
 /// pet window (`kuro-agent-event`) and the OBS Browser Source SSE stream (`agentEvent`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCompanionEvent {
+    #[serde(flatten)]
+    pub identity: AgentIdentity,
     /// "status" | "action" | "bubble"
     pub kind: String,
     /// "working" | "thinking" | "waiting" | "done" | "error" | "idle"
@@ -191,6 +208,45 @@ pub fn parse_hook_payload(
     event_hint: Option<&str>,
     text_hint: Option<&str>,
 ) -> Option<AgentCompanionEvent> {
+    let mut ev = parse_hook_payload_inner(raw, source_hint, event_hint, text_hint)?;
+    ev.identity = serde_json::from_value(raw.clone()).ok()?;
+    if let Some(ts) = raw.get("ts").and_then(Value::as_u64).filter(|ts| *ts > 0) {
+        ev.ts = ts;
+    }
+    let hook = raw.get("hookEventName")
+        .or_else(|| raw.get("hook_event_name"))
+        .or_else(|| raw.get("event"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let lifecycle = match hook.as_str() {
+        "sessionend" | "session_end" => Some("session_end"),
+        "subagentstart" => Some("subagent_start"),
+        "subagentstop" => Some("subagent_stop"),
+        _ => None,
+    };
+    if let Some(lifecycle) = lifecycle {
+        ev.identity.lifecycle = Some(lifecycle.to_string());
+        if lifecycle.starts_with("subagent_") {
+            // Without a child ID this event cannot safely update the parent's slot.
+            if ev.identity.agent_id.as_deref().unwrap_or("").trim().is_empty() {
+                return None;
+            }
+            if lifecycle == "subagent_stop" && ev.status.as_deref() == Some("done") {
+                ev.text = Some("子任务完成".to_string());
+                ev.sound = Some(false);
+            }
+        }
+    }
+    Some(ev)
+}
+
+fn parse_hook_payload_inner(
+    raw: &Value,
+    source_hint: Option<&str>,
+    event_hint: Option<&str>,
+    text_hint: Option<&str>,
+) -> Option<AgentCompanionEvent> {
     let ts = now_epoch_ms();
     let source = detect_hook_source(raw, source_hint);
     let override_text = text_hint
@@ -218,6 +274,7 @@ pub fn parse_hook_payload(
                 sound: explicit_sound,
                 ttl_ms: Some(explicit_ttl.unwrap_or(5_000)),
                 ts,
+                identity: AgentIdentity::default(),
             });
         }
     }
@@ -246,6 +303,7 @@ pub fn parse_hook_payload(
                 sound: Some(explicit_sound.unwrap_or(default_sound)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(default_ttl)),
                 ts,
+                identity: AgentIdentity::default(),
             });
         }
     }
@@ -264,6 +322,7 @@ pub fn parse_hook_payload(
                 sound: Some(explicit_sound.unwrap_or(true)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(6_500)),
                 ts,
+                identity: AgentIdentity::default(),
             });
         }
     }
@@ -291,6 +350,7 @@ pub fn parse_hook_payload(
                 sound: Some(explicit_sound.unwrap_or(false)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(5_000)),
                 ts,
+                identity: AgentIdentity::default(),
             });
         }
         return None;
@@ -328,6 +388,7 @@ pub fn parse_hook_payload(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(3_200)),
             ts,
+            identity: AgentIdentity::default(),
         }),
         "sessionend" | "session_end" => Some(AgentCompanionEvent {
             kind: "status".to_string(),
@@ -340,6 +401,7 @@ pub fn parse_hook_payload(
             sound: Some(false),
             ttl_ms: Some(1_000),
             ts,
+            identity: AgentIdentity::default(),
         }),
         "preinvocation" | "userpromptsubmit" | "beforesubmitprompt" => Some(AgentCompanionEvent {
             kind: "status".to_string(),
@@ -352,6 +414,7 @@ pub fn parse_hook_payload(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(45_000)),
             ts,
+            identity: AgentIdentity::default(),
         }),
         "pretooluse" | "posttooluse" | "postinvocation" | "beforeshellexecution"
         | "afterfileedit" | "subagentstart" => {
@@ -367,6 +430,7 @@ pub fn parse_hook_payload(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(8_000)),
                     ts,
+                    identity: AgentIdentity::default(),
                 });
             }
             let (label, auto_type) = label_for_tool(tool_name);
@@ -381,6 +445,7 @@ pub fn parse_hook_payload(
                 sound: Some(false),
                 ttl_ms: Some(explicit_ttl.unwrap_or(45_000)),
                 ts,
+                identity: AgentIdentity::default(),
             })
         }
         "posttoolusefailure" => Some(AgentCompanionEvent {
@@ -394,6 +459,7 @@ pub fn parse_hook_payload(
             sound: Some(explicit_sound.unwrap_or(true)),
             ttl_ms: Some(explicit_ttl.unwrap_or(8_500)),
             ts,
+            identity: AgentIdentity::default(),
         }),
         "permissionrequest" | "notification" => Some(AgentCompanionEvent {
             kind: "status".to_string(),
@@ -406,6 +472,7 @@ pub fn parse_hook_payload(
             sound: Some(explicit_sound.unwrap_or(true)),
             ttl_ms: Some(explicit_ttl.unwrap_or(90_000)),
             ts,
+            identity: AgentIdentity::default(),
         }),
         "stop" | "subagentstop" => {
             if term_reason.eq_ignore_ascii_case("USER_CANCELED") {
@@ -420,6 +487,7 @@ pub fn parse_hook_payload(
                     sound: Some(false),
                     ttl_ms: Some(1_000),
                     ts,
+                    identity: AgentIdentity::default(),
                 });
             }
             if term_reason.eq_ignore_ascii_case("ERROR") || !err_str.is_empty() {
@@ -434,6 +502,7 @@ pub fn parse_hook_payload(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(9_000)),
                     ts,
+                    identity: AgentIdentity::default(),
                 });
             }
             Some(AgentCompanionEvent {
@@ -447,6 +516,7 @@ pub fn parse_hook_payload(
                 sound: Some(explicit_sound.unwrap_or(true)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(6_500)),
                 ts,
+                identity: AgentIdentity::default(),
             })
         }
         _ => None,
@@ -758,9 +828,13 @@ fn tool_definitions() -> Value {
                     },
                     "text": { "type": "string", "description": "Short status text shown in the floating pill bubble (<=72 chars), e.g. '正在修复登录 Bug…' or '构建通过！'" },
                     "source": { "type": "string", "description": "Optional agent badge name, e.g. '豆包工作版', 'WorkBuddy', 'DeepSeek', 'Codex', '千问', 'Antigravity', 'Claude'" },
+                    "sessionId": { "type": "string", "description": "Stable conversation/session ID. Send the same ID on every update to isolate concurrent sessions." },
+                    "agentId": { "type": "string", "description": "Stable agent ID within the session. Omit for the main agent; use a distinct ID for each child." },
+                    "parentAgentId": { "type": "string", "description": "Parent agent ID for child agents; child completion does not celebrate the whole task." },
+                    "eventId": { "type": "string", "description": "Optional unique event ID for duplicate suppression." },
                     "autoType": { "type": "boolean", "description": "Whether the cat should virtually type on its keyboard (defaults to true for 'working')." },
                     "sound": { "type": "boolean", "description": "Play a gentle chime if sound is enabled (defaults to true for done/waiting/error)." },
-                    "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Auto-clear timeout in milliseconds." }
+                    "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Terminal notification duration. Working/thinking use a separate 15-minute inactivity lease; waiting persists until updated or the session ends." }
                 }
             }
         },
@@ -1506,6 +1580,59 @@ fn handle_http_conn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preserves_session_and_agent_identity_across_hook_transports() {
+        let hook = json!({
+            "hook_event_name": "PreToolUse", "session_id": "session-a",
+            "agent_id": "child-a", "parent_agent_id": "main", "event_id": "event-a",
+            "ts": 1234, "tool_name": "Read"
+        });
+        let ev = parse_hook_payload(&hook, Some("Codex"), None, None).unwrap();
+        assert_eq!(ev.identity.session_id.as_deref(), Some("session-a"));
+        assert_eq!(ev.identity.agent_id.as_deref(), Some("child-a"));
+        assert_eq!(ev.identity.parent_agent_id.as_deref(), Some("main"));
+        assert_eq!(ev.identity.event_id.as_deref(), Some("event-a"));
+        assert_eq!(ev.ts, 1234);
+        let wire = serde_json::to_value(&ev).unwrap();
+        assert_eq!(wire["sessionId"], "session-a");
+        assert_eq!(wire["agentId"], "child-a");
+        assert_eq!(serde_json::from_value::<AgentCompanionEvent>(wire).unwrap(), ev);
+
+        let notify = json!({"type": "agent-turn-complete", "thread-id": "session-a"});
+        let ev = parse_hook_payload(&notify, None, None, None).unwrap();
+        assert_eq!(ev.identity.session_id.as_deref(), Some("session-a"));
+        assert_eq!(ev.status.as_deref(), Some("done"));
+    }
+
+    #[test]
+    fn identifies_child_lifecycle_without_finishing_an_unidentified_parent() {
+        for hook in ["SubagentStart", "SubagentStop"] {
+            let raw = json!({"hook_event_name": hook, "session_id": "session-a"});
+            assert!(parse_hook_payload(&raw, None, None, None).is_none());
+        }
+        let raw = json!({
+            "hook_event_name": "SubagentStop", "session_id": "session-a", "agent_id": "child-a"
+        });
+        let ev = parse_hook_payload(&raw, None, None, None).unwrap();
+        assert_eq!(ev.identity.lifecycle.as_deref(), Some("subagent_stop"));
+        assert_eq!(ev.text.as_deref(), Some("子任务完成"));
+        assert_eq!(ev.sound, Some(false));
+        let raw = json!({"hook_event_name": "SessionEnd", "session_id": "session-a"});
+        let ev = parse_hook_payload(&raw, None, None, None).unwrap();
+        assert_eq!(ev.identity.lifecycle.as_deref(), Some("session_end"));
+    }
+
+    #[test]
+    fn direct_status_and_legacy_events_remain_compatible() {
+        let raw = json!({"status": "working", "sessionId": "s", "agentId": "a"});
+        let ev = parse_hook_payload(&raw, Some("MCP"), None, None).unwrap();
+        assert_eq!(ev.identity.session_id.as_deref(), Some("s"));
+        assert_eq!(ev.identity.agent_id.as_deref(), Some("a"));
+        let raw = json!({"kind": "status", "status": "working"});
+        let ev: AgentCompanionEvent = serde_json::from_value(raw).unwrap();
+        assert_eq!(ev.identity, AgentIdentity::default());
+    }
 
     #[test]
     fn parses_antigravity_lifecycle_hooks() {

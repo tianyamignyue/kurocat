@@ -15,6 +15,11 @@ export interface AgentCompanionEvent {
   status?: AgentStatusKind | string;
   action?: AgentActionKind | string;
   source?: string;
+  sessionId?: string;
+  agentId?: string;
+  parentAgentId?: string;
+  eventId?: string;
+  lifecycle?: string;
   text?: string;
   tool?: string;
   autoType?: boolean;
@@ -48,6 +53,18 @@ export interface AgentCompanionOptions {
   allowSound: () => boolean;
 }
 
+interface AgentState {
+  event: AgentCompanionEvent;
+  status: AgentStatusKind;
+  isChild: boolean;
+  expiresAt: number;
+  receivedAt: number;
+}
+
+// A quiet command is still running. This lease is independent of notification TTLs.
+const WORK_LEASE_MS = 15 * 60_000;
+const HISTORY_MS = 60 * 60_000;
+
 export class AgentCompanionController {
   private readonly bubbleEl: HTMLDivElement | null;
   private readonly getTarget: () => AgentCompanionTarget | null;
@@ -64,6 +81,9 @@ export class AgentCompanionController {
   private ttlTimer: number | null = null;
   private burstRemaining = 0;
   private lastSoundAt = 0;
+  private readonly agents = new Map<string, AgentState>();
+  private readonly seenEvents = new Map<string, number>();
+  private notice: { event: AgentCompanionEvent; expiresAt: number } | null = null;
 
   constructor(opts: AgentCompanionOptions) {
     this.bubbleEl = opts.bubbleEl;
@@ -75,8 +95,10 @@ export class AgentCompanionController {
   public setPrivacyMode(active: boolean): void {
     this.privacyPaused = Boolean(active);
     if (this.privacyPaused) {
-      this.releaseAllVirtualKeys();
+      this.stopAutoTyping();
       this.hideBubble();
+    } else {
+      this.renderState();
     }
   }
 
@@ -89,106 +111,139 @@ export class AgentCompanionController {
 
   public handleEvent(ev: AgentCompanionEvent): void {
     if (!ev || typeof ev !== 'object') return;
-    if (this.privacyPaused) return;
-
-    this.clearTtlTimer();
-    const target = this.getTarget();
-    const is3d = this.is3DTarget();
+    const now = performance.now();
     const ttl = Math.max(1200, Math.min(300_000, ev.ttlMs ?? 6500));
 
-    if (ev.kind === 'action' && ev.action) {
-      this.stopAutoTyping();
-      this.activeStatus = 'idle';
-      this.dispatchAction(ev.action, target, is3d);
-      if (ev.text) {
-        this.showBubble(ev.source, ev.text, 'info');
-        this.scheduleTtlClear(ttl);
+    if (ev.kind === 'action' || ev.kind === 'bubble') {
+      if (!this.privacyPaused && ev.kind === 'action' && ev.action) {
+        this.dispatchAction(ev.action, this.getTarget(), this.is3DTarget());
+        if (ev.sound && this.allowSound()) {
+          this.playNoticeThrottled(ev.action === 'angry' ? 'error' : 'done');
+        }
       }
-      if (ev.sound && this.allowSound()) {
-        this.playNoticeThrottled(ev.action === 'angry' ? 'error' : 'done');
-      }
+      this.notice = ev.text ? { event: ev, expiresAt: now + ttl } : null;
+      this.renderState();
       return;
     }
 
-    if (ev.kind === 'bubble') {
-      if (ev.text) {
-        this.showBubble(ev.source, ev.text, 'info');
-        this.scheduleTtlClear(ttl);
-      } else {
-        this.hideBubble();
-      }
-      return;
-    }
-
+    if (ev.kind !== 'status') return;
     const status = (ev.status || 'idle').toLowerCase() as AgentStatusKind;
-    this.activeStatus = status;
+    if (!['working', 'thinking', 'waiting', 'done', 'error', 'idle'].includes(status)) return;
+    // An unidentified child must never finish or replace its parent's task.
+    if (ev.lifecycle?.startsWith('subagent_') && !ev.agentId) return;
+    const key = JSON.stringify([ev.source || 'AI', ev.sessionId || '', ev.agentId || '']);
+    const previous = this.agents.get(key);
+    const sessionEnd = this.agents.get(JSON.stringify([ev.source || 'AI', ev.sessionId || '', '']));
+    if (sessionEnd?.event.lifecycle === 'session_end' && ev.ts && sessionEnd.event.ts
+      && ev.ts < sessionEnd.event.ts) return;
+    if (previous && ev.ts && previous.event.ts && ev.ts < previous.event.ts) return;
+    for (const [id, receivedAt] of this.seenEvents) {
+      if (now - receivedAt > HISTORY_MS) this.seenEvents.delete(id);
+    }
+    if (ev.eventId) {
+      const eventKey = JSON.stringify([key, ev.eventId]);
+      if (this.seenEvents.has(eventKey)) return;
+      this.seenEvents.set(eventKey, now);
+    }
+    // Keep recent terminal records as ordering/deduplication tombstones.
+    for (const [id, state] of this.agents) {
+      if (state.expiresAt <= now && now - state.receivedAt > HISTORY_MS) this.agents.delete(id);
+    }
+    if (ev.lifecycle === 'session_end' && ev.sessionId) {
+      for (const state of this.agents.values()) {
+        if (state.event.source === ev.source && state.event.sessionId === ev.sessionId
+          && (!ev.ts || !state.event.ts || state.event.ts <= ev.ts)) {
+          state.expiresAt = now;
+          state.event = { ...state.event, ts: ev.ts };
+        }
+      }
+    }
+    const duplicateTerminal = previous?.status === status && ['done', 'error', 'idle'].includes(status);
+    const expiresAt = status === 'waiting' ? Infinity
+      : status === 'working' || status === 'thinking' ? now + WORK_LEASE_MS
+      : now + (status === 'idle' && !ev.text ? 0 : Math.max(1200, Math.min(300_000,
+        ev.ttlMs ?? (status === 'error' ? 8500 : status === 'idle' ? 3200 : 6500))));
+    const state: AgentState = {
+      event: ev, status, receivedAt: now,
+      isChild: Boolean(ev.parentAgentId || ev.lifecycle?.startsWith('subagent_') || previous?.isChild),
+      expiresAt: duplicateTerminal ? previous.expiresAt : expiresAt,
+    };
+    this.agents.set(key, state);
+    this.notice = null;
+    this.renderState(previous?.status !== status ? state : undefined);
+  }
 
-    switch (status) {
-      case 'working': {
-        if (ev.autoType !== false) {
-          this.startAutoTyping();
-        } else {
-          this.stopAutoTyping();
-        }
-        this.showBubble(ev.source, ev.text || '写代码中…', 'working');
-        this.scheduleTtlClear(ev.ttlMs ?? 45_000);
-        break;
-      }
-      case 'thinking': {
-        if (ev.autoType) {
-          this.startAutoTyping();
-        } else {
-          this.stopAutoTyping();
-        }
-        target?.triggerCuriousDemo(is3d ? 2.6 : 2600);
-        this.showBubble(ev.source, ev.text || '思考中…', 'thinking');
-        this.scheduleTtlClear(ev.ttlMs ?? 35_000);
-        break;
-      }
-      case 'waiting': {
-        this.stopAutoTyping();
-        target?.triggerCuriousDemo(is3d ? 4.2 : 4200);
-        this.showBubble(ev.source, ev.text || '等你确认操作', 'waiting');
-        this.scheduleTtlClear(ev.ttlMs ?? 90_000);
-        if (ev.sound !== false && this.allowSound()) {
-          this.playNoticeThrottled('waiting');
-        }
-        break;
-      }
-      case 'done': {
-        this.stopAutoTyping();
-        if (target?.triggerHappyDemo) {
-          target.triggerHappyDemo(is3d ? 2.8 : 2800);
-        } else {
-          target?.triggerCuriousDemo(is3d ? 2.2 : 2200);
-        }
-        this.showBubble(ev.source, ev.text || '任务完成！', 'done');
-        this.scheduleTtlClear(ev.ttlMs ?? 6_500);
-        if (ev.sound !== false && this.allowSound()) {
-          this.playNoticeThrottled('done');
-        }
-        break;
-      }
-      case 'error': {
-        this.stopAutoTyping();
-        target?.triggerCrossDemo();
-        this.showBubble(ev.source, ev.text || '任务出错了', 'error');
-        this.scheduleTtlClear(ev.ttlMs ?? 8_500);
-        if (ev.sound !== false && this.allowSound()) {
-          this.playNoticeThrottled('error');
-        }
-        break;
-      }
-      default: {
-        this.stopAutoTyping();
-        if (ev.text) {
-          this.showBubble(ev.source, ev.text, 'info');
-          this.scheduleTtlClear(ev.ttlMs ?? 3_200);
-        } else {
-          this.hideBubble();
-        }
-        break;
-      }
+  private renderState(changed?: AgentState): void {
+    this.clearTtlTimer();
+    const now = performance.now();
+    const states = [...this.agents.values()].filter(s => s.expiresAt > now);
+    if (this.notice && this.notice.expiresAt <= now) this.notice = null;
+    const running = states.filter(s => s.status === 'working' || s.status === 'thinking');
+    const waiting = states.filter(s => s.status === 'waiting');
+    const errors = states.filter(s => s.status === 'error');
+    const done = states.filter(s => s.status === 'done');
+    // Stable insertion order avoids switching focus on every parallel tool call.
+    const selected = waiting[0] || errors[0] || running.find(s => s.status === 'working')
+      || running[0] || done[0] || states[0];
+    this.activeStatus = selected?.status ?? 'idle';
+    const deadlines = states.map(s => s.expiresAt).filter(Number.isFinite);
+    if (this.notice) deadlines.push(this.notice.expiresAt);
+    if (deadlines.length) {
+      this.ttlTimer = window.setTimeout(() => this.renderState(), Math.max(1, Math.min(...deadlines) - now));
+    }
+    if (this.privacyPaused) {
+      this.stopAutoTyping();
+      this.hideBubble();
+      return;
+    }
+    if (running.some(s => s.status === 'working' ? s.event.autoType !== false : s.event.autoType)) {
+      this.startAutoTyping();
+    } else {
+      this.stopAutoTyping();
+    }
+    const counts = [
+      running.length ? `${running.length} 个处理中` : '',
+      waiting.length ? `${waiting.length} 个待确认` : '',
+      errors.length ? `${errors.length} 个出错` : '',
+      done.length ? `${done.length} 个完成` : '',
+    ].filter(Boolean).join(' · ');
+    if (this.notice && !waiting.length && !errors.length) {
+      this.showBubble(this.notice.event.source, this.notice.event.text!, 'info');
+    } else if (selected) {
+      const defaults: Record<AgentStatusKind, string> = {
+        working: '写代码中…', thinking: '思考中…', waiting: '等你确认操作',
+        done: '任务完成！', error: '任务出错了', idle: '待命中',
+      };
+      const multiple = states.filter(s => s.status !== 'idle').length > 1;
+      const sameSource = states.filter(s => s.event.source === selected.event.source && s.status !== 'idle');
+      const identity = selected.event.agentId || selected.event.sessionId;
+      const label = `${selected.event.source || 'AI'}${sameSource.length > 1 && identity ? ` (${identity.slice(-6)})` : ''}`;
+      const detail = selected.event.text || (selected.isChild && selected.status === 'done' ? '子任务完成' : defaults[selected.status]);
+      this.showBubble(multiple ? undefined : label,
+        multiple ? `${counts}｜${label}：${detail}` : detail,
+        selected.status === 'idle' ? 'info' : selected.status);
+    } else {
+      this.hideBubble();
+    }
+    if (!changed) return;
+    const target = this.getTarget();
+    const is3d = this.is3DTarget();
+    const status = changed.status;
+    const parentFinished = [...this.agents.values()].some(s => !s.isChild && s.status === 'done'
+      && s.event.source === changed.event.source && s.event.sessionId === changed.event.sessionId);
+    const celebrate = status === 'done' && (!changed.isChild || parentFinished)
+      && !running.length && !waiting.length && !errors.length;
+    if (celebrate) {
+      if (target?.triggerHappyDemo) target.triggerHappyDemo(is3d ? 2.8 : 2800);
+      else target?.triggerCuriousDemo(is3d ? 2.2 : 2200);
+    } else if (status === 'error') {
+      target?.triggerCrossDemo();
+    } else if (status === 'waiting' || (status === 'thinking' && !this.autoTyping)) {
+      target?.triggerCuriousDemo(is3d ? 4.2 : 4200);
+    }
+    if ((celebrate || status === 'waiting' || status === 'error')
+      && changed.event.sound !== false && this.allowSound()) {
+      this.playNoticeThrottled(celebrate ? 'done' : status as 'waiting' | 'error');
     }
   }
 
@@ -346,16 +401,6 @@ export class AgentCompanionController {
     }
   }
 
-  private scheduleTtlClear(ms: number): void {
-    this.clearTtlTimer();
-    this.ttlTimer = window.setTimeout(() => {
-      this.ttlTimer = null;
-      this.activeStatus = 'idle';
-      this.stopAutoTyping();
-      this.hideBubble();
-    }, ms);
-  }
-
   public getStatus(): AgentStatusKind {
     return this.activeStatus;
   }
@@ -364,5 +409,9 @@ export class AgentCompanionController {
     this.clearTtlTimer();
     this.stopAutoTyping();
     this.hideBubble();
+    this.agents.clear();
+    this.seenEvents.clear();
+    this.notice = null;
+    this.activeStatus = 'idle';
   }
 }

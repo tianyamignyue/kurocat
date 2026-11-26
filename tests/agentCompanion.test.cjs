@@ -1,0 +1,178 @@
+// Run with: node --test tests/agentCompanion.test.cjs
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const ts = require('typescript');
+
+const code = ts.transpileModule(
+  fs.readFileSync(path.join(__dirname, '../src/agentCompanion.ts'), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+).outputText;
+
+function harness(is3d = false) {
+  let now = 10_000;
+  let id = 0;
+  const timers = new Map();
+  const hidden = new Set(['hidden']);
+  const bubble = { dataset: {}, textContent: '', classList: {
+    add: x => hidden.add(x), remove: x => hidden.delete(x),
+  } };
+  const actions = [];
+  const sounds = [];
+  const target = {
+    onKeyDown() {}, onKeyUp() {}, triggerSleepDemo() { actions.push('sleep'); },
+    triggerCuriousDemo() { actions.push('curious'); },
+    triggerCrossDemo() { actions.push('error'); },
+    triggerHappyDemo() { actions.push('happy'); },
+  };
+  const context = {
+    exports: {}, require: () => ({ catAudio: { playAgentNotice: kind => sounds.push(kind) } }),
+    performance: { now: () => now },
+    window: {
+      setTimeout(fn, ms) { timers.set(++id, { fn, at: now + ms }); return id; },
+      clearTimeout(id) { timers.delete(id); },
+    },
+  };
+  vm.runInNewContext(code, context);
+  const controller = new context.exports.AgentCompanionController({
+    bubbleEl: bubble, getTarget: () => target, is3DTarget: () => is3d, allowSound: () => true,
+  });
+  return {
+    controller, bubble, actions, sounds,
+    send(source, status, extra = {}) { controller.handleEvent({ kind: 'status', source, status, ...extra }); },
+    advance(ms) {
+      const until = now + ms;
+      while (true) {
+        const next = [...timers].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        timers.delete(next[0]); now = next[1].at; next[1].fn();
+      }
+      now = until;
+    },
+    status: () => controller.getStatus(),
+    typing: () => controller.autoTyping,
+    visible: () => !hidden.has('hidden'),
+    timerCount: () => timers.size,
+  };
+}
+
+for (const is3d of [false, true]) {
+  test(`partial completion preserves remaining work (${is3d ? '3D' : '2D'})`, () => {
+    const h = harness(is3d);
+    h.send('A', 'working'); h.send('B', 'working'); h.send('B', 'done');
+    assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
+    assert.match(h.bubble.textContent, /1 个处理中 · 1 个完成/);
+    assert.deepEqual(h.actions, []);
+    h.advance(7000);
+    assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
+    h.send('A', 'done'); assert.deepEqual(h.actions, ['happy']);
+  });
+}
+
+test('waiting remains visible while another session works, even past its old TTL', () => {
+  const h = harness();
+  h.send('Codex', 'waiting', { sessionId: 'one', ttlMs: 1200 });
+  h.send('Codex', 'working', { sessionId: 'two' });
+  h.advance(100_000);
+  assert.equal(h.status(), 'waiting'); assert.equal(h.typing(), true);
+  assert.match(h.bubble.textContent, /1 个处理中 · 1 个待确认/);
+  h.controller.handleEvent({ kind: 'bubble', text: 'unrelated' });
+  assert.match(h.bubble.textContent, /待确认/);
+  h.send('Codex', 'working', { sessionId: 'one' });
+  assert.equal(h.status(), 'working'); assert.match(h.bubble.textContent, /2 个处理中/);
+});
+
+test('ending a session retires its children without clearing another session', () => {
+  const h = harness();
+  h.send('Codex', 'working', { sessionId: 'one' });
+  h.send('Codex', 'waiting', { sessionId: 'one', agentId: 'child' });
+  h.send('Codex', 'working', { sessionId: 'two' });
+  h.send('Codex', 'idle', { sessionId: 'one', lifecycle: 'session_end' });
+  assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
+  assert.doesNotMatch(h.bubble.textContent, /待确认/);
+});
+
+test('child completion cannot celebrate or finish its parent', () => {
+  const h = harness();
+  h.send('Claude', 'working', { sessionId: 'one' });
+  h.send('Claude', 'working', { sessionId: 'one', agentId: 'child', lifecycle: 'subagent_start' });
+  h.send('Claude', 'done', { sessionId: 'one', agentId: 'child', lifecycle: 'subagent_stop' });
+  assert.equal(h.status(), 'working'); assert.deepEqual(h.actions, []);
+  h.send('Claude', 'done', { sessionId: 'one', lifecycle: 'subagent_stop' });
+  assert.equal(h.status(), 'working');
+});
+
+test('bubble and action TTLs restore the aggregate without stopping work', () => {
+  const h = harness();
+  h.send('A', 'working');
+  h.controller.handleEvent({ kind: 'bubble', source: 'B', text: 'FYI', ttlMs: 1200 });
+  assert.match(h.bubble.textContent, /FYI/);
+  h.advance(1300); assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
+  assert.match(h.bubble.textContent, /A/);
+  h.controller.handleEvent({ kind: 'action', action: 'curious', text: 'look', ttlMs: 1200 });
+  h.advance(1300); assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
+});
+
+test('old events and duplicate completion do not resurrect work or replay celebration', () => {
+  const h = harness();
+  h.send('A', 'working', { ts: 100 }); h.send('A', 'done', { ts: 200 });
+  h.advance(2000); h.send('A', 'done', { ts: 300 });
+  assert.deepEqual(h.actions, ['happy']); assert.deepEqual(h.sounds, ['done']);
+  h.send('A', 'working', { ts: 150 }); assert.equal(h.status(), 'done');
+  h.advance(5000); assert.equal(h.status(), 'idle');
+  h.send('A', 'working', { ts: 150 }); assert.equal(h.status(), 'idle');
+});
+
+test('working uses an inactivity lease and expiry never celebrates', () => {
+  const h = harness();
+  h.send('A', 'working', { ttlMs: 1200 }); h.advance(60_000);
+  assert.equal(h.status(), 'working');
+  h.advance(15 * 60_000); assert.equal(h.status(), 'idle');
+  assert.equal(h.typing(), false); assert.equal(h.visible(), false);
+  assert.deepEqual(h.actions, []);
+});
+
+test('privacy hides animation but retains lifecycle updates for resume', () => {
+  const h = harness();
+  h.send('A', 'working'); h.controller.setPrivacyMode(true);
+  h.send('A', 'done'); h.send('B', 'waiting');
+  assert.equal(h.visible(), false); assert.equal(h.typing(), false);
+  assert.deepEqual(h.actions, []); assert.deepEqual(h.sounds, []);
+  h.controller.setPrivacyMode(false);
+  assert.equal(h.status(), 'waiting'); assert.equal(h.visible(), true);
+  assert.deepEqual(h.actions, []);
+});
+
+test('dispose clears timers, state and synthetic typing', () => {
+  const h = harness(); h.send('A', 'working');
+  h.controller.dispose();
+  assert.equal(h.status(), 'idle'); assert.equal(h.typing(), false);
+  assert.equal(h.visible(), false); assert.equal(h.timerCount(), 0);
+});
+
+test('a replayed event ID is ignored even after another update', () => {
+  const h = harness();
+  h.send('A', 'working', { eventId: 'one' });
+  h.send('A', 'done', { eventId: 'two' });
+  h.send('A', 'working', { eventId: 'one' });
+  assert.equal(h.status(), 'done'); assert.equal(h.typing(), false);
+});
+
+test('late children cannot reopen a closed session', () => {
+  const h = harness();
+  h.send('A', 'idle', { sessionId: 's', lifecycle: 'session_end', ts: 200 });
+  h.send('A', 'working', { sessionId: 's', agentId: 'late-child', ts: 100 });
+  assert.equal(h.status(), 'idle'); assert.equal(h.typing(), false);
+});
+
+test('the last child can celebrate only after the parent has finished', () => {
+  const h = harness();
+  h.send('A', 'working', { sessionId: 's' });
+  h.send('A', 'working', { sessionId: 's', agentId: 'child', lifecycle: 'subagent_start' });
+  h.send('A', 'done', { sessionId: 's' });
+  assert.deepEqual(h.actions, []);
+  h.send('A', 'done', { sessionId: 's', agentId: 'child' });
+  assert.deepEqual(h.actions, ['happy']);
+});
