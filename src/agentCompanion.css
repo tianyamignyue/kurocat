@@ -69,7 +69,7 @@
 
 .agent-session-name {
   flex: 0 1 auto;
-  max-width: 48%;
+  min-width: 0;
 }
 
 .agent-session-detail {
