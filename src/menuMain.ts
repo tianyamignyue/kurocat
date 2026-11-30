@@ -293,6 +293,7 @@ const emotionHotkeysKbdEl = document.getElementById('emotion-hotkeys-kbd') as HT
 const btnPauseHotkeyEl = document.getElementById('btn-pause-hotkey') as HTMLButtonElement | null;
 const btnPauseHotkeyClearEl = document.getElementById('btn-pause-hotkey-clear') as HTMLButtonElement | null;
 const pauseHotkeyHintEl = document.getElementById('pause-hotkey-hint') as HTMLDivElement | null;
+const nameTagSwitch = document.querySelector<HTMLInputElement>('#nametag-enabled');
 const nameTagRowEl = document.getElementById('nametag-row') as HTMLDivElement | null;
 const nameTagInputEl = document.getElementById('nametag-input') as HTMLInputElement | null;
 const nameTagClearBtnEl = document.getElementById('nametag-clear-btn') as HTMLButtonElement | null;
@@ -906,6 +907,8 @@ function syncUI(): void {
   if (collarRowEl) {
     collarRowEl.classList.toggle('hidden', isDafeiyu);
   }
+  if (nameTagSwitch) nameTagSwitch.checked = !activeTagEntry.hidden;
+  if (nameTagInputEl?.parentElement) nameTagInputEl.parentElement.hidden = !!activeTagEntry.hidden;
   if (nameTagRowEl) {
     nameTagRowEl.classList.toggle('hidden', isDafeiyu);
   }
@@ -922,7 +925,7 @@ function syncUI(): void {
   if (nameTagMatRowEl) {
     nameTagMatRowEl.classList.toggle(
       'hidden',
-      isDafeiyu || activeTagEntry.name.length === 0 || collarColor === 'none',
+      isDafeiyu || !!activeTagEntry.hidden || activeTagEntry.name.length === 0 || collarColor === 'none',
     );
   }
   document.querySelectorAll<HTMLButtonElement>('[data-tagmat]').forEach((btn) => {
@@ -1294,7 +1297,7 @@ async function bootstrap(): Promise<void> {
           void applySettingsPatch({
             catNameTags: {
               ...(settings.catNameTags ?? {}),
-              [curId]: { name: curEntry.name, material: tagMatAttr },
+              [curId]: { ...curEntry, material: tagMatAttr },
             },
           });
         }
@@ -1568,7 +1571,7 @@ async function bootstrap(): Promise<void> {
           : 'none';
       const nextTags: CatNameTagMap = {
         ...(settings.catNameTags ?? {}),
-        [curId]: { name: clean, material: curEntry.material },
+        [curId]: { ...curEntry, name: clean },
       };
       const patch: Partial<AppSettings> = { catNameTags: nextTags };
       if (clean.length > 0 && curCollar === 'none') {
@@ -1582,6 +1585,18 @@ async function bootstrap(): Promise<void> {
       nameTagDebounceTimer = window.setTimeout(flush, 150);
     }
   };
+
+  nameTagSwitch?.addEventListener('change', () => {
+    const hidden = !nameTagSwitch.checked;
+    void initReadyPromise.then(() => {
+      const id = settings.catBreed || 'black';
+      const cat = catList.find(c => c.id === id);
+      const entry = resolveCatNameTagEntry(id, settings.catNameTags, cat?.name, cat?.builtin !== false);
+      return applySettingsPatch({
+        catNameTags: { ...settings.catNameTags, [id]: { ...entry, hidden } },
+      });
+    });
+  });
 
   if (nameTagInputEl) {
     nameTagInputEl.addEventListener('compositionstart', () => {
@@ -1646,7 +1661,7 @@ async function bootstrap(): Promise<void> {
         applySettingsPatch({
           catNameTags: {
             ...(settings.catNameTags ?? {}),
-            [curId]: { name: '', material: curEntry.material },
+            [curId]: { ...curEntry, name: '' },
           },
         }),
       );
