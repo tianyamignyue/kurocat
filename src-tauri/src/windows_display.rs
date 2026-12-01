@@ -203,7 +203,7 @@ pub fn reset_position(app: &AppHandle, window: &WebviewWindow) -> bool {
         return false;
     }
     settings.x = Some(target.position.x);
-    settings.y = Some(crate::saved_pet_y(window, target.position.y, &settings.keyboard_layout, settings.scale));
+    settings.y = Some(target.position.y);
     save_settings(&settings);
     true
 }
@@ -222,8 +222,6 @@ pub fn remember_dragged_position(app: &AppHandle, position: PhysicalPosition<i32
                     || position.y.abs_diff(target.position.y) > 1
             })
         });
-        let position = PhysicalPosition::new(position.x,
-            crate::saved_pet_y(&window, position.y, &snapshot.keyboard_layout, snapshot.scale));
         let updated = {
             let mut settings = state.settings.lock().unwrap();
             let unpinned =
@@ -547,7 +545,7 @@ fn apply_display_selection(app: &AppHandle, preferred: Option<String>) {
         settings.windows_display_id = preferred;
         if let Some(position) = position {
             settings.x = Some(position.x);
-            settings.y = Some(crate::saved_pet_y(&window, position.y, &settings.keyboard_layout, settings.scale));
+            settings.y = Some(position.y);
         }
         save_settings(&settings);
         settings.clone()

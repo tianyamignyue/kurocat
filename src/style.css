@@ -284,8 +284,8 @@ html.win7-ulw-mode #render-mode-row {
   gap: 5px;
 }
 
-.kb-pills.kb-pills-4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.kb-pills.kb-pills-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .kb-pill {
@@ -1305,6 +1305,12 @@ html.win7-ulw-mode .floating-side-menu.scheme-a-menu {
 .seg-control.seg-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   width: 160px;
+}
+
+.seg-control.seg-5 {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .seg-control.seg-4 {

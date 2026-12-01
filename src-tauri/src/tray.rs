@@ -45,6 +45,7 @@ struct TrayCheckHandles {
     scale_125: CheckMenuItem<Wry>,
     scale_150: CheckMenuItem<Wry>,
     kb_65: CheckMenuItem<Wry>,
+    kb_87: CheckMenuItem<Wry>,
     kb_98: CheckMenuItem<Wry>,
     kb_108: CheckMenuItem<Wry>,
     kb_macbook: CheckMenuItem<Wry>,
@@ -270,6 +271,7 @@ pub fn sync_checkmarks(s: &AppSettings) {
         let _ = h.scale_125.set_checked((s.scale - 1.25).abs() < 0.015);
         let _ = h.scale_150.set_checked((s.scale - 1.50).abs() < 0.015);
         let _ = h.kb_65.set_checked(s.keyboard_layout == "65");
+        let _ = h.kb_87.set_checked(s.keyboard_layout == "87");
         let _ = h.kb_98.set_checked(s.keyboard_layout == "98");
         let _ = h.kb_108.set_checked(s.keyboard_layout == "108");
         let _ = h.kb_macbook.set_checked(s.keyboard_layout == "macbook");
@@ -562,6 +564,7 @@ fn build_tray_menu(
     )?;
 
     let kb_65 = CheckMenuItem::with_id(app, "kb_65", t(lang, "tray.kb_65"), true, initial.keyboard_layout == "65", None::<&str>)?;
+    let kb_87 = CheckMenuItem::with_id(app, "kb_87", t(lang, "tray.kb_87"), true, initial.keyboard_layout == "87", None::<&str>)?;
     let kb_98 = CheckMenuItem::with_id(app, "kb_98", t(lang, "tray.kb_98"), true, initial.keyboard_layout == "98", None::<&str>)?;
     let kb_108 = CheckMenuItem::with_id(app, "kb_108", t(lang, "tray.kb_108"), true, initial.keyboard_layout == "108", None::<&str>)?;
     let kb_macbook = CheckMenuItem::with_id(app, "kb_macbook", t(lang, "tray.kb_macbook"), true, initial.keyboard_layout == "macbook", None::<&str>)?;
@@ -577,6 +580,7 @@ fn build_tray_menu(
         true,
         &[
             &kb_65 as &dyn IsMenuItem<Wry>,
+            &kb_87,
             &kb_98,
             &kb_108,
             &kb_macbook,
@@ -866,6 +870,7 @@ fn build_tray_menu(
         scale_125,
         scale_150,
         kb_65,
+        kb_87,
         kb_98,
         kb_108,
         kb_macbook,
@@ -1502,6 +1507,7 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
                 "scale_125" => apply_scale_and_save(app, 1.25),
                 "scale_150" => apply_scale_and_save(app, 1.5),
                 "kb_65" => apply_keyboard_layout_and_save(app, "65"),
+                "kb_87" => apply_keyboard_layout_and_save(app, "87"),
                 "kb_98" => apply_keyboard_layout_and_save(app, "98"),
                 "kb_108" => apply_keyboard_layout_and_save(app, "108"),
                 "kb_macbook" => apply_keyboard_layout_and_save(app, "macbook"),

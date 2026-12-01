@@ -159,12 +159,12 @@ object KuroPrefs {
 
     fun getLayout(ctx: Context): String =
         when (val v = sp(ctx).getString("layout", "65")) {
-            "65", "98", "108", "macbook" -> v
+            "65", "87", "98", "108", "macbook" -> v
             else -> "65"
         }
 
     fun setLayout(ctx: Context, v: String) {
-        val norm = if (v in setOf("65", "98", "108", "macbook")) v else "65"
+        val norm = if (v in setOf("65", "87", "98", "108", "macbook")) v else "65"
         sp(ctx).edit().putString("layout", norm).apply()
     }
 

@@ -115,6 +115,11 @@ pub fn build_tray_items(s: &AppSettings, paused: bool) -> Vec<TrayItemSpec> {
         s.keyboard_layout == "65",
     ));
     items.push(TrayItemSpec::check(
+        "kb:87",
+        t(lang, "tray.kb_87"),
+        s.keyboard_layout == "87",
+    ));
+    items.push(TrayItemSpec::check(
         "kb:98",
         t(lang, "tray.kb_98"),
         s.keyboard_layout == "98",

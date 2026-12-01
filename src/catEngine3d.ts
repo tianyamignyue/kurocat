@@ -1,3 +1,4 @@
+import { PointingAction, type PawGesture, type PointingPriority, type PointTargetSource } from './pointingAction';
 import { PawForeground } from './pawForeground';
 import * as THREE from 'three';
 import {
@@ -2950,6 +2951,7 @@ export class KuroCatEngine3D {
   }
 
   public stop(): void {
+    this.cancelPointing();
     // This engine is no longer rendering. A hidden decoder must not keep
     // advancing independently and reveal a stale character when we resume.
     if (this.isHandoverActive()) this.cancelHandover();
@@ -3927,11 +3929,22 @@ export class KuroCatEngine3D {
       const overlay = this.foreground.begin(this.canvas);
       if (overlay) {
         const mask = this.camera.layers.mask;
+        const view = this.camera.view;
+        const top = overlay.canvas.height - this.canvas.height;
+        const extended = top > 0 && !view?.enabled;
+        const aspect = this.camera.aspect;
         this.camera.layers.set(this.foregroundLayer);
+        if (extended) this.camera.setViewOffset(this.canvas.width, this.canvas.height, 0, -top,
+          this.canvas.width, overlay.canvas.height);
         try {
           this.renderer.render(this.scene, this.camera);
-          overlay.drawImage(this.canvas, 0, 0);
+          if (extended) overlay.drawImage(this.canvas, 0, 0, overlay.canvas.width, overlay.canvas.height);
+          else overlay.drawImage(this.canvas, 0, top);
         } finally {
+          if (extended) {
+            this.camera.aspect = aspect;
+            this.camera.clearViewOffset();
+          }
           this.camera.layers.mask = mask;
         }
       }
@@ -4537,6 +4550,7 @@ export class KuroCatEngine3D {
   }
 
   public onKeyDown(vk: number, repeat = false, fromDirectClick = false): void {
+    this.pointing.cancelForInput();
     if (this.privacyMode) {
       if (!repeat) {
         this.sSquash.kick(0.25);
@@ -4755,6 +4769,7 @@ export class KuroCatEngine3D {
   }
 
   public onMouseDown(btn: string, point?: PadPoint): void {
+    this.pointing.cancelForInput();
     if (this.desk.pad.enabled) this.desk.pad.press(point);
     this.wake('abrupt');
     this.lastMouse = this.elapsed;
@@ -5585,8 +5600,8 @@ export class KuroCatEngine3D {
     const camKey = `${padVisible ? 1 : 0}|${effAz.toFixed(4)}|${el.toFixed(4)}|${layoutId}|${tabletPad}|${this.camera.aspect.toFixed(4)}|${this.renderScale.toFixed(3)}`;
     if (camKey !== this.lastCamKey) {
       this.lastCamKey = camKey;
-      const baseDist = layoutId === '108' ? 9.7 : layoutId === '98' ? 8.95 : 8.1;
-      const reqHalfW = (layoutId === '108' ? 1.98 : layoutId === '98' ? 1.79 : 1.56) + tabletPad * 0.12;
+      const baseDist = layoutId === '108' ? 9.7 : layoutId === '87' ? 8.9 : layoutId === '98' ? 8.95 : 8.1;
+      const reqHalfW = (layoutId === '108' ? 1.98 : layoutId === '87' ? 1.77 : layoutId === '98' ? 1.79 : 1.56) + tabletPad * 0.12;
       const tanHalfFov = Math.tan((this.camera.fov * Math.PI) / 360);
       const aspectFitDist = reqHalfW / (tanHalfFov * Math.max(0.55, this.camera.aspect));
       const dist = Math.max(baseDist, aspectFitDist) / Math.max(0.25, this.renderScale);
@@ -6111,6 +6126,14 @@ export class KuroCatEngine3D {
       gy = mix(screenGy, localGy, localBlend);
     }
     const lookCursor = t - this.cursorActiveAt < 2.5;
+
+    if (pointing) {
+      const rect = this.canvas.getBoundingClientRect();
+      this.pointNdc.set(
+        (pointing.point.x - rect.left) / Math.max(1, rect.width) * 2 - 1,
+        1 - (pointing.point.y - rect.top) / Math.max(1, rect.height) * 2,
+      );
+    }
 
     let targetYaw = 0;
     let targetPitch = -0.03;
@@ -6671,6 +6694,19 @@ export class KuroCatEngine3D {
     // 9) Sleek Unified KuroCat Arms + Cozy Tucked Idle Belly Paws + Privacy Eye-Cover / Gamepad / Scruff / Edge-Peek Grip / Groom / Stretch / Knead!
     this.headMount.updateMatrixWorld(false);
     const privacyCover = smoothstep(0.05, 0.92, this.privacyClose) * peekCalm;
+    if (pointing) {
+      this.attachLocal(this.tmpPawLocal.set(pointing.gesture !== 'point' ? -0.54 : 0.54, 0.78, 0.22), this.pointShoulder);
+      this.camera.getWorldDirection(this.pointNormal);
+      this.pointPlane.setFromNormalAndCoplanarPoint(this.pointNormal, this.pointShoulder);
+      this.raycaster.setFromCamera(this.pointNdc, this.camera);
+      if (!this.raycaster.ray.intersectPlane(this.pointPlane, this.pointWorld)) this.pointWorld.copy(this.pointShoulder);
+      this.pointAim.copy(this.pointWorld);
+      this.pointWorld.sub(this.pointShoulder).clampLength(0, 1.10).add(this.pointShoulder);
+      if (pointing.gesture === 'point' && this.pointWorld.y > this.pointShoulder.y + 0.3) {
+        this.pointWorld.x = Math.max(this.pointShoulder.x + 0.20, this.pointWorld.x);
+      }
+    }
+
     const updatePaw = (paw: PawTrack3D, isLeft: boolean) => {
       const activeForPrivacy = this.privacyClose > 0.05 && peek < 0.25;
       const activeForTreat =
@@ -6712,7 +6748,7 @@ export class KuroCatEngine3D {
       const activeForKnead =
         !activeForPrivacy && !activeForTreat && !activeForScruff && !activeForPeek && !activeForKey && !activeForMouse && !activeForGamepad && this.kneadAmt > 0.10;
 
-      const wantTuck =
+      const wantTuck = pointing && isLeft === (pointing.gesture !== 'point') ? 1 - pointWeight :
         !activeForPrivacy &&
         !activeForTreat &&
         !activeForMouse &&
@@ -6729,6 +6765,19 @@ export class KuroCatEngine3D {
 
       this.tmpPawLocal.set(paw.side * 0.24, 0.16 - this.sleepAmt * 0.06, 0.54);
       const tuckHome = this.attachLocal(this.tmpPawLocal, this.tmpV3);
+
+      if (pointing && isLeft === (pointing.gesture !== 'point')) {
+        const goal = this.tmpV1.copy(tuckHome).lerp(this.pointWorld, pointWeight);
+        if (pointing.gesture === 'point') {
+          paw.pos.copy(paw.spring.step(goal, dt));
+        } else {
+          paw.pos.copy(goal);
+          paw.spring.x.copy(goal);
+          paw.spring.v.set(0, 0, 0);
+        }
+        paw.last.copy(paw.pos);
+        return;
+      }
 
       if (activeForPrivacy) {
         // Lift both plush paws smoothly up over left & right eyes ("捂住眼睛不偷看"!)
@@ -6950,30 +6999,6 @@ export class KuroCatEngine3D {
         arm.c2.lerp(this.tmpPeekC2, peek);
       }
 
-      // Terminate forearm seamlessly at the lower wrist edge of the cupping paw in privacy mode!
-      const wristEndX = arm.hand.x + arm.s * 0.015 * privacyCover;
-      const wristEndY = arm.hand.y - 0.055 * privacyCover;
-      const wristEndZ = arm.hand.z - 0.025 * privacyCover;
-
-      arm.limb.update(
-        (u, out) => {
-          const m = 1 - u;
-          const m2 = m * m;
-          const u2 = u * u;
-          out.set(
-            m2 * m * arm.shoulder.x + 3 * m2 * u * arm.c1.x + 3 * m * u2 * arm.c2.x + u2 * u * wristEndX,
-            m2 * m * arm.shoulder.y + 3 * m2 * u * arm.c1.y + 3 * m * u2 * arm.c2.y + u2 * u * wristEndY,
-            m2 * m * arm.shoulder.z + 3 * m2 * u * arm.c1.z + 3 * m * u2 * arm.c2.z + u2 * u * wristEndZ,
-          );
-        },
-        // Cute chubby plush kitten arms (keep wrist plump & flush across bezel in Edge-Peek!)
-        (u) =>
-          mix(0.118, mix(0.082, 0.094, peek), smoothstep(0.0, 0.88, u)) *
-          mix(1.0, 0.76, tuck * (1 - u * 0.4)) *
-          mix(1.0, 0.88, scruffBlend * (1 - u * 0.35)) *
-          mix(1.0, 0.96, peek),
-      );
-
       // Soft sculpted plush paw resting cleanly right behind top edge of keyboard when calm,
       // lifted upright covering both eyes in privacy mode, drooping when scruffed, or gripping screen border!
       const pawScale = mix(1.0, 0.94, tuck);
@@ -7004,6 +7029,54 @@ export class KuroCatEngine3D {
       } else {
         arm.paw.rotation.set(baseRx, baseRy, baseRz);
       }
+      if (pointing && (arm.s < 0) === (pointing.gesture !== 'point')) {
+        this.tmpV1.copy(this.pointAim).sub(arm.hand);
+        if (pointing.gesture === 'sweep' || this.tmpV1.lengthSq() < 1e-6) {
+          this.tmpV1.copy(this.pointAim).sub(arm.shoulder);
+        }
+        this.tmpV1.normalize();
+        this.pointRotation.setFromUnitVectors(this.pawForward, this.tmpV1);
+        arm.paw.quaternion.slerp(this.pointRotation, pointWeight);
+        arm.paw.scale.z *= 1 + 0.16 * pointWeight;
+        if (pointing.gesture !== 'point') {
+          // Put the forward tip of the paw, rather than the mesh origin, on the wipe.
+          this.tmpV1.copy(this.pawForward).applyQuaternion(arm.paw.quaternion);
+          arm.paw.position.copy(arm.hand).addScaledVector(this.tmpV1, -arm.paw.scale.z * pointWeight);
+        }
+      }
+      // The tube ends at the wrist. arm.hand remains the tracked gesture anchor.
+      const wrist = this.tmpV2.copy(arm.hand);
+      const gestureWeight = pointing && (arm.s < 0) === (pointing.gesture !== 'point') ? pointWeight : 0;
+      if (gestureWeight > 0) {
+        this.tmpV1.copy(this.pawForward).applyQuaternion(arm.paw.quaternion);
+        wrist.lerp(arm.paw.position, gestureWeight)
+          .addScaledVector(this.tmpV1, -arm.paw.scale.z * 0.65 * gestureWeight);
+        arm.c2.add(this.tmpV1.copy(wrist).sub(arm.hand).multiplyScalar(0.72));
+      }
+      // Terminate forearm seamlessly at the lower wrist edge of the cupping paw in privacy mode!
+      const wristEndX = wrist.x + arm.s * 0.015 * privacyCover;
+      const wristEndY = wrist.y - 0.055 * privacyCover;
+      const wristEndZ = wrist.z - 0.025 * privacyCover;
+
+      arm.limb.update(
+        (u, out) => {
+          const m = 1 - u;
+          const m2 = m * m;
+          const u2 = u * u;
+          out.set(
+            m2 * m * arm.shoulder.x + 3 * m2 * u * arm.c1.x + 3 * m * u2 * arm.c2.x + u2 * u * wristEndX,
+            m2 * m * arm.shoulder.y + 3 * m2 * u * arm.c1.y + 3 * m * u2 * arm.c2.y + u2 * u * wristEndY,
+            m2 * m * arm.shoulder.z + 3 * m2 * u * arm.c1.z + 3 * m * u2 * arm.c2.z + u2 * u * wristEndZ,
+          );
+        },
+        // Cute chubby plush kitten arms (keep wrist plump & flush across bezel in Edge-Peek!)
+        (u) =>
+          mix(0.118, mix(0.082, 0.094, peek), smoothstep(0.0, 0.88, u)) *
+          mix(1.0, 0.76, tuck * (1 - u * 0.4)) *
+          mix(1.0, 0.88, scruffBlend * (1 - u * 0.35)) *
+          mix(1.0, 0.96, peek) * (1 - 0.50 * gestureWeight * smoothstep(0.75, 1, u)),
+      );
+
     }
 
     this.syncTreatPropTransform();

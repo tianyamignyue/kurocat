@@ -1131,7 +1131,7 @@ fn apply_display_selection_on_main(app: &AppHandle, preferred: Option<String>) {
         settings.display_id = preferred;
         if let Some(position) = position {
             settings.x = Some(position.x);
-            settings.y = Some(crate::saved_pet_y(&window, position.y, &settings.keyboard_layout, settings.scale));
+            settings.y = Some(position.y);
         }
         if let Some((mx, my)) = logical_origin {
             settings.mac_origin_x = Some(mx);

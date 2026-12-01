@@ -89,6 +89,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
     private lateinit var btnRender3dFlat: TextView
     private lateinit var btnRender2d: TextView
     private lateinit var btnLayout65: TextView
+    private lateinit var btnLayout87: TextView
     private lateinit var btnLayout98: TextView
     private lateinit var btnLayout108: TextView
     private lateinit var btnLayoutMac: TextView
@@ -758,6 +759,11 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             KuroEventBus.postSettingsChanged()
             refreshAllUi()
         }
+        btnLayout87 = makeSegButton("87 TKL") {
+            KuroPrefs.setLayout(this, "87")
+            KuroEventBus.postSettingsChanged()
+            refreshAllUi()
+        }
         btnLayout98 = makeSegButton(t("kb_98")) {
             KuroPrefs.setLayout(this, "98")
             KuroEventBus.postSettingsChanged()
@@ -774,6 +780,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             refreshAllUi()
         }
         kbRow.addView(btnLayout65)
+        kbRow.addView(btnLayout87)
         kbRow.addView(btnLayout98)
         kbRow.addView(btnLayout108)
         kbRow.addView(btnLayoutMac)
@@ -1471,6 +1478,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
 
             val curLayout = KuroPrefs.getLayout(this)
             styleSeg(btnLayout65, curLayout == "65")
+            styleSeg(btnLayout87, curLayout == "87")
             styleSeg(btnLayout98, curLayout == "98")
             styleSeg(btnLayout108, curLayout == "108")
             styleSeg(btnLayoutMac, curLayout == "macbook")

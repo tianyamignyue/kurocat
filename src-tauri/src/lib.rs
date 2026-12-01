@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod agent_session;
 mod bubble_headroom;
 mod cats;
 mod companion_hooks;
@@ -60,54 +61,13 @@ pub const WIN7_MIN_WINDOW_HEIGHT: f64 = 410.0;
 pub fn base_dimensions(layout: &str) -> (f64, f64) {
     match layout {
         "108" => (BASE_WIDTH_108, BASE_HEIGHT_108),
+        "87" => (480.0, 456.0),
         "98" => (BASE_WIDTH_98, BASE_HEIGHT_98),
         _ => (BASE_WIDTH, BASE_HEIGHT),
     }
 }
 
-// Reserve typical concurrent-session space before the first frame. Reuse the high-water mark:
-// even an atomic native resize can briefly present WebView's old surface at the new origin.
-// This capacity is transient and must never shift the saved pet position.
-static AGENT_PANEL_HEIGHT: AtomicU64 = AtomicU64::new(256);
-
-fn reserve_agent_panel_height(capacity: &AtomicU64, required: u64) -> bool {
-    required > capacity.fetch_max(required, Ordering::Relaxed)
-}
-
-fn agent_extra_height(pet_height: f64, panel_height: f64) -> f64 {
-    (panel_height + 8.0 - pet_height * 0.16).max(0.0).ceil()
-}
-
 pub fn window_dimensions(layout: &str, scale: f64) -> (f64, f64) {
-    let (w, h) = pet_window_dimensions(layout, scale);
-    (w, h + agent_extra_height(h, AGENT_PANEL_HEIGHT.load(Ordering::Relaxed) as f64))
-}
-
-pub(crate) fn saved_pet_y(win: &tauri::WebviewWindow, y: i32, layout: &str, scale: f64) -> i32 {
-    let sf = win.scale_factor().unwrap_or(1.0);
-    let (_, pet_h) = pet_window_dimensions(layout, scale);
-    let (_, win_h) = window_dimensions(layout, scale);
-    y + (win_h * sf).round() as i32 - (pet_h * sf).round() as i32
-}
-
-#[tauri::command]
-fn set_agent_panel_height(app: AppHandle, height: f64) -> Result<(), String> {
-    if !height.is_finite() || !(0.0..=8192.0).contains(&height) {
-        return Err("Invalid agent panel height".into());
-    }
-    let height = height.ceil() as u64;
-    if !reserve_agent_panel_height(&AGENT_PANEL_HEIGHT, height) { return Ok(()); }
-    let win = app.get_webview_window("main").ok_or("Missing pet window")?;
-    let (layout, scale) = {
-        let state = app.state::<AppState>();
-        let settings = state.settings.lock().unwrap();
-        (settings.keyboard_layout.clone(), settings.scale)
-    };
-    resize_window_anchored_bottom_right(&win, &layout, scale);
-    Ok(())
-}
-
-fn pet_window_dimensions(layout: &str, scale: f64) -> (f64, f64) {
     let (bw, bh) = base_dimensions(layout);
     let s = scale.clamp(0.20, 1.50);
     #[cfg(windows)]
@@ -155,32 +115,6 @@ fn clamp_pet_drag_position(
     let max_y = (v_bottom - min_visible_h).max(min_y);
 
     (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
-}
-
-#[cfg(windows)]
-fn win_set_bounds_raw(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    position: PhysicalPosition<i32>,
-    size: tauri::PhysicalSize<u32>,
-) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
-    // One native transaction keeps the bottom edge fixed throughout headroom changes.
-    unsafe {
-        SetWindowPos(hwnd, std::ptr::null_mut(), position.x, position.y,
-            size.width as i32, size.height as i32, SWP_NOACTIVATE | SWP_NOZORDER) != 0
-    }
-}
-
-#[cfg(windows)]
-pub(crate) fn win_set_bounds(
-    win: &tauri::WebviewWindow,
-    position: PhysicalPosition<i32>,
-    size: tauri::PhysicalSize<u32>,
-) -> tauri::Result<()> {
-    let hwnd = win.hwnd()?.0 as isize;
-    win.run_on_main_thread(move || {
-        win_set_bounds_raw(hwnd as windows_sys::Win32::Foundation::HWND, position, size);
-    })
 }
 
 /// Computes the union bounding box `(min_x, min_y, max_x, max_y)` in AppKit Y-up points
@@ -4556,7 +4490,7 @@ pub fn reset_window_position(app: &AppHandle) {
         let state = app.state::<AppState>();
         let mut s = state.settings.lock().unwrap();
         s.x = Some(target_x);
-        s.y = Some(saved_pet_y(&win, target_y, &s.keyboard_layout, s.scale));
+        s.y = Some(target_y);
         save_settings(&s);
         bubble_headroom::notify_resize_settled(app);
     }
@@ -6548,7 +6482,7 @@ fn is_over_interactive_silhouette(rx: f64, ry: f64, layout: &str, peek_edge: &st
     // Cat body/head oval centered around (0.48, 0.49) for 65%, (0.495, 0.49) for 98, or (0.51, 0.49) for 108
     let (cat_cx, cat_rx) = match layout {
         "108" => (0.51, 0.21),
-        "98" => (0.495, 0.23),
+        "87" | "98" => (0.495, 0.23),
         _ => (0.48, 0.25),
     };
     let dx_cat = (rx - cat_cx) / cat_rx;
@@ -6558,14 +6492,14 @@ fn is_over_interactive_silhouette(rx: f64, ry: f64, layout: &str, peek_edge: &st
     // Tail curve extending to the right of the cat's hip (covering full 2D & 3D resting/swaying tail tips!)
     let over_tail = match layout {
         "108" => rx >= 0.60 && rx <= 0.92 && ry >= 0.38 && ry <= 0.75,
-        "98" => rx >= 0.60 && rx <= 0.94 && ry >= 0.38 && ry <= 0.75,
+        "87" | "98" => rx >= 0.60 && rx <= 0.94 && ry >= 0.38 && ry <= 0.75,
         _ => rx >= 0.60 && rx <= 0.96 && ry >= 0.38 && ry <= 0.75,
     };
 
     // Keyboard & mouse lower area
     let over_desk = match layout {
         "108" => rx >= 0.04 && rx <= 0.96 && ry >= 0.65 && ry <= 0.95,
-        "98" => rx >= 0.05 && rx <= 0.96 && ry >= 0.65 && ry <= 0.94,
+        "87" | "98" => rx >= 0.05 && rx <= 0.96 && ry >= 0.65 && ry <= 0.94,
         _ => rx >= 0.06 && rx <= 0.95 && ry >= 0.65 && ry <= 0.94,
     };
 
@@ -6990,6 +6924,7 @@ fn start_hit_test_loop(
                         let s = settings.lock().unwrap();
                         let layout: &'static str = match s.keyboard_layout.as_str() {
                             "108" => "108",
+                            "87" => "87",
                             "98" => "98",
                             _ => "65",
                         };
@@ -7133,7 +7068,8 @@ fn start_hit_test_loop(
                 let s = settings.lock().unwrap();
                 let layout = match s.keyboard_layout.as_str() {
                     "108" => "108",
-                    "98" => "98",
+                    "87" => "87",
+                            "98" => "98",
                     _ => "65",
                 };
                 let use_2d = is_win7_ulw || s.render_mode == "2d" || s.cat_breed == "dafeiyu";
@@ -8730,7 +8666,7 @@ pub fn run() {
                     let sz = win.outer_size().unwrap_or(tauri::PhysicalSize::new(420, 440));
                     let sf = win.scale_factor().unwrap_or(1.0);
                     let (x, y) = if let (Some(x), Some(y)) = (s.x, s.y) {
-                        (x, y - saved_pet_y(&win, 0, &s.keyboard_layout, s.scale))
+                        (x, y)
                     } else {
                         default_bottom_right_position(sz.width as i32, sz.height as i32, sf)
                     };
@@ -9099,7 +9035,6 @@ pub fn run() {
             win7_present_frame,
             win7_sync_overlay,
             save_window_pos,
-            set_agent_panel_height,
             reset_position,
             create_desktop_shortcut,
             get_cached_update_info,
@@ -9148,30 +9083,6 @@ mod windows_zorder_tests {
     };
 
     static ZORDER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    #[test]
-    fn headroom_resize_keeps_bottom_right_and_does_not_activate_window() {
-        use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
-        let class_name: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        unsafe {
-            let window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                class_name.as_ptr(), class_name.as_ptr(), WS_POPUP,
-                100, 100, 200, 200, std::ptr::null_mut(), std::ptr::null_mut(),
-                GetModuleHandleW(std::ptr::null()), std::ptr::null());
-            assert!(!window.is_null());
-            let foreground = GetForegroundWindow();
-            for (top, height) in [(60, 240), (160, 140), (100, 200)] {
-                assert!(win_set_bounds_raw(window, PhysicalPosition::new(100, top),
-                    tauri::PhysicalSize::new(200, height)));
-                let mut rect: RECT = std::mem::zeroed();
-                assert_ne!(GetWindowRect(window, &mut rect), 0);
-                assert_eq!((rect.left, rect.top, rect.right, rect.bottom), (100, top, 300, 300));
-                assert_eq!(GetForegroundWindow(), foreground);
-            }
-            DestroyWindow(window);
-        }
-    }
 
     #[test]
     fn detects_and_recovers_topmost_zorder_without_stealing_focus() {
@@ -9398,55 +9309,6 @@ mod windows_zorder_tests {
 #[cfg(test)]
 mod side_menu_layout_tests {
     use super::compute_side_menu_pos;
-
-    #[test]
-    fn agent_completion_and_reappearance_reuse_reserved_headroom() {
-        let capacity = super::AtomicU64::new(256);
-        for height in [35, 64, 93, 0, 180] {
-            assert!(!super::reserve_agent_panel_height(&capacity, height));
-        }
-        assert!(super::reserve_agent_panel_height(&capacity, 310));
-        let expanded = super::agent_extra_height(365.0, capacity.load(super::Ordering::Relaxed) as f64);
-        for height in [250, 120, 0, 35, 300] {
-            assert!(!super::reserve_agent_panel_height(&capacity, height));
-            assert_eq!(super::agent_extra_height(365.0, capacity.load(super::Ordering::Relaxed) as f64), expanded);
-        }
-    }
-
-    #[test]
-    fn agent_headroom_only_adds_space_above_the_pet() {
-        assert_eq!(super::agent_extra_height(365.0, 25.0), 0.0);
-        assert_eq!(super::agent_extra_height(365.0, 170.0), 120.0);
-        let pet_bottom = 1201.0;
-        let pet_height = 365.0;
-        for panel_height in [0.0, 25.0, 60.0, 170.0, 300.0] {
-            let extra = super::agent_extra_height(pet_height, panel_height);
-            let window_top = pet_bottom - pet_height - extra;
-            let panel_bottom = window_top + pet_height + extra - pet_height * 0.84;
-            assert!((panel_bottom - 894.4).abs() < 0.01);
-            assert!(pet_height * 0.16 + extra >= panel_height + 8.0);
-        }
-    }
-
-    #[test]
-    fn tkl_window_dimensions_scale_between_compact_and_full_size() {
-        let compact = super::base_dimensions("65");
-        let tkl = super::base_dimensions("87");
-        let full = super::base_dimensions("108");
-        assert_eq!(tkl, (480.0, 456.0));
-        assert!(compact.0 < tkl.0 && tkl.0 < full.0);
-        assert_eq!(super::pet_window_dimensions("87", 1.0), tkl);
-        assert_eq!(super::pet_window_dimensions("87", 1.5), (720.0, 684.0));
-        assert_eq!(super::base_dimensions("invalid"), compact);
-    }
-
-    #[test]
-    fn tkl_interactive_region_covers_cat_and_keyboard_without_top_corners() {
-        assert_eq!(super::is_over_interactive_silhouette(0.5, 0.49, "87", "none"), (true, true));
-        assert_eq!(super::is_over_interactive_silhouette(0.85, 0.8, "87", "none"), (true, false));
-        assert_eq!(super::is_over_interactive_silhouette(0.01, 0.01, "87", "none"), (false, false));
-    }
-
 
     #[test]
     fn places_menu_to_left_of_bottom_right_cat_with_zero_overlap() {

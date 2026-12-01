@@ -7,7 +7,6 @@ import type { GamepadInputState } from './gamepadTypes';
 import { BUILTIN_WEB_CATS } from '../website/src/builtinCats';
 import { catAudio } from './audio';
 import {
-  normalizeKeyboardLayout,
   getKeyboardLayout,
   normalizeKeyboardLayout,
   resolveKeyByVk,

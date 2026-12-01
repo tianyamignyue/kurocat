@@ -1,3 +1,5 @@
+import type { KeyboardLayoutId } from './keyboardLayout';
+import type { PointingSample } from './pointingAction';
 import idleUrl from './assets/dafeiyu/notail_idle.webp';
 import blinkUrl from './assets/dafeiyu/notail_blink.webp';
 import shyUrl from './assets/dafeiyu/notail_shy.webp';
@@ -22,7 +24,8 @@ export interface DaFeiYuLayout {
   privacyMode: boolean;
   privacyTypingAt: number;
   is108: boolean;
-  keyboardLayout?: '65' | '98' | '108' | 'macbook';
+  keyboardLayout?: KeyboardLayoutId;
+  pointing?: PointingSample | null;
   peekAmount?: number;
 }
 
@@ -39,7 +42,7 @@ function resolveBigFishLayoutMetrics(layout: DaFeiYuLayout) {
       maxMouseReach: 96,
     };
   }
-  if (id === '98') {
+  if (id === '87' || id === '98') {
     return {
       charX: 232,
       baseCharY: 365,

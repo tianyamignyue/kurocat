@@ -505,6 +505,7 @@ pub fn default_keyboard_layout() -> String {
 pub fn normalize_keyboard_layout(raw: &str) -> String {
     match raw.trim() {
         "108" => "108".to_string(),
+        "87" => "87".to_string(),
         "98" => "98".to_string(),
         "macbook" => "macbook".to_string(),
         _ => "65".to_string(),
@@ -611,6 +612,8 @@ pub struct AppSettings {
     pub cat_breed: String,
     #[serde(default = "default_lao_wu_handover")]
     pub lao_wu_handover: bool,
+    #[serde(default)]
+    pub agent_auto_typing: bool,
     #[serde(default = "default_mcp_enabled")]
     pub mcp_enabled: bool,
     #[serde(default = "default_mcp_port")]
@@ -695,6 +698,7 @@ impl Default for AppSettings {
             autostart_admin: false,
             cat_breed: default_cat_breed(),
             lao_wu_handover: default_lao_wu_handover(),
+            agent_auto_typing: false,
             mcp_enabled: default_mcp_enabled(),
             mcp_port: default_mcp_port(),
             keyboard_layout: default_keyboard_layout(),

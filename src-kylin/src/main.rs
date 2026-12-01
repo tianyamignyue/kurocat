@@ -9,6 +9,8 @@ pub mod bubble_headroom;
 pub mod cats;
 #[path = "../../src-tauri/src/companion_hooks.rs"]
 mod companion_hooks;
+#[path = "../../src-tauri/src/agent_session.rs"]
+mod agent_session;
 #[path = "../../src-tauri/src/config.rs"]
 pub mod config;
 #[path = "../../src-tauri/src/game_detect.rs"]

@@ -39,6 +39,7 @@ interface AppSettings {
   showKeyBubbles: boolean;
   soundEnabled: boolean;
   idlePurrEnabled?: boolean;
+  agentAutoTyping?: boolean;
   typingSoundEnabled?: boolean;
   soundVolume?: number;
   soundMuted?: boolean;
@@ -577,7 +578,7 @@ function renderBreedPills(): void {
 function syncInteractCollapseUI(): void {
   const kbLayout: KeyboardLayoutId = normalizeKeyboardLayout(settings.keyboardLayout);
   const kbLabelKey =
-    kbLayout === '98'
+    kbLayout === '87' ? 'menu.kb_87_short' : kbLayout === '98'
       ? 'menu.kb_98_short'
       : kbLayout === '108'
         ? 'menu.kb_108_short'
@@ -799,7 +800,7 @@ function syncUI(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-livechroma]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.livechroma === liveChromaColor);
   });
-  setToggleSwitch('sw-agent-typing', settings.agentAutoTyping);
+  setToggleSwitch('sw-agent-typing', settings.agentAutoTyping === true);
 
   const obsHint = document.getElementById('obs-copy-hint');
   if (obsHint && !obsHint.classList.contains('copied')) {

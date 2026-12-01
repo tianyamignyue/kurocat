@@ -64,6 +64,7 @@ interface AppSettings {
   showKeyBubbles: boolean;
   soundEnabled: boolean;
   idlePurrEnabled?: boolean;
+  agentAutoTyping?: boolean;
   typingSoundEnabled?: boolean;
   soundVolume?: number;
   soundMuted?: boolean;
@@ -619,9 +620,9 @@ function applyAgentBubbleStackPosition(): {
     !agentBubbleEl.classList.contains('hidden') && agentCompanion.getActiveSessionCount() > 0;
   const stackH = visible ? agentBubbleEl.offsetHeight : 0;
   const topMargin = 6;
-  const neededHeadroomLog = visible
-    ? Math.max(0, Math.ceil(stackH - anchor.builtInHeadroomPx))
-    : 0;
+  // Reuse the top inset between task updates so a disappearing row cannot move the pet.
+  const neededHeadroomLog = Math.max(appliedBubbleHeadroomLog,
+    Math.ceil(Math.max(256, stackH) - anchor.builtInHeadroomPx));
   const handoverActive = Boolean(document.documentElement.style.getPropertyValue('--pet-stage-w'));
   const neededHorizLog =
     visible && !handoverActive
@@ -1431,6 +1432,8 @@ function applyPetOpacity(opacityVal: number | undefined): void {
 let adminStatus: { supported: boolean; elevated: boolean } = { supported: false, elevated: false };
 
 function syncMenuUI(): void {
+  agentCompanion.setAutoTypingEnabled(settings.agentAutoTyping === true);
+  document.querySelector('[data-action="toggle-agent-typing"]')?.setAttribute('aria-checked', String(settings.agentAutoTyping === true));
   setActiveLocale(settings.language, resolvedBackendLocale);
   applyDomTranslations();
   engine3d?.syncPrivacyLabel();
@@ -1479,6 +1482,7 @@ function syncMenuUI(): void {
       const el = document.getElementById(id);
       if (el) el.textContent = on ? '✓' : '';
     };
+    setCheck('chk-agent-typing', settings.agentAutoTyping === true);
     setCheck('chk-privacy', settings.privacyPasswordGuard !== false);
     setCheck('chk-bubbles', settings.showKeyBubbles);
     setCheck('chk-lock', settings.clickThroughLocked);

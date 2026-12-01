@@ -1986,13 +1986,13 @@ export class KeyboardAndMouse3D {
     this.mouseLabelLMat.needsUpdate = true;
     this.mouseLabelRMat.needsUpdate = true;
 
-    const U = layoutId === '108' ? 0.122 : layoutId === '98' ? 0.134 : 0.150;
+    const U = layoutId === '108' ? 0.122 : layoutId === '87' ? 0.132 : layoutId === '98' ? 0.134 : 0.150;
     const CAP = U * (mac ? 0.92 : 0.87);
     const W = layout.totalUnits * U + 0.14;
     const D = layout.totalRows * U + 0.14;
     this.boardWidth = W;
     this.boardH = mac ? 0.042 : 0.112;
-    this.capH = mac ? 0.016 : layoutId === '108' ? 0.048 : layoutId === '98' ? 0.052 : 0.056;
+    this.capH = mac ? 0.016 : layoutId === '108' ? 0.048 : layoutId === '87' ? 0.048 : layoutId === '98' ? 0.052 : 0.056;
 
     this.boardGroup.position.set(0.24, 0.015, 1.08);
     this.padHome
@@ -2000,12 +2000,12 @@ export class KeyboardAndMouse3D {
       .applyQuaternion(this.boardGroup.quaternion)
       .add(this.boardGroup.position);
     this.mouseHome.set(
-      layoutId === '108' ? -1.46 : layoutId === '98' ? -1.32 : -1.16,
+      layoutId === '108' ? -1.46 : layoutId === '87' ? -1.30 : layoutId === '98' ? -1.32 : -1.16,
       0.015,
       0.96,
     );
     this.tabletHome.set(
-      layoutId === '108' ? -1.56 : layoutId === '98' ? -1.42 : -1.26,
+      layoutId === '108' ? -1.56 : layoutId === '87' ? -1.40 : layoutId === '98' ? -1.42 : -1.26,
       0.015,
       1.03,
     );

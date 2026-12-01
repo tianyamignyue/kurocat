@@ -11,11 +11,15 @@ const code = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
 
-function element() {
+function element(animate) {
   const classes = new Set();
   return {
     dataset: {}, children: [], parent: null, text: '',
-    classList: { add: x => classes.add(x), remove: x => classes.delete(x), contains: x => classes.has(x) },
+    style: { setProperty() {} }, setAttribute(name, value) { this[name] = value; },
+    getAnimations: () => [], animate,
+    getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 22, width: 110, height: 22 }),
+    get isConnected() { return Boolean(this.parent); },
+    classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name), add: x => classes.add(x), remove: x => classes.delete(x), contains: x => classes.has(x) },
     get textContent() { return this.text + this.children.map(child => child.textContent).join(''); },
     set textContent(value) { this.text = value; this.children = []; },
     get firstElementChild() { return this.children[0]; },
@@ -37,13 +41,20 @@ function harness(is3d = false, autoTypingEnabled = true) {
   let now = 10_000;
   let id = 0;
   const timers = new Map();
-  const bubble = element();
+  function animate(_, { duration }) {
+    const timer = ++id;
+    const animation = { onfinish: null, cancel: () => timers.delete(timer) };
+    timers.set(timer, { at: now + duration, fn: () => animation.onfinish?.() });
+    return animation;
+  }
+  const bubble = element(animate);
   bubble.classList.add('hidden');
   const actions = [];
   const sounds = [];
   const pressedKeys = new Set();
   let keyDownCount = 0;
   const target = {
+    triggerPointAt() { return true; }, cancelPointing() {},
     onKeyDown(vk) { pressedKeys.add(vk); keyDownCount++; },
     onKeyUp(vk) { pressedKeys.delete(vk); },
     triggerSleepDemo() { actions.push('sleep'); },
@@ -52,10 +63,16 @@ function harness(is3d = false, autoTypingEnabled = true) {
     triggerHappyDemo() { actions.push('happy'); },
   };
   const context = {
-    exports: {}, require: () => ({ catAudio: { playAgentNotice: kind => sounds.push(kind) } }),
+    exports: {}, require: module => module === './pointingAction'
+      ? { POINT_DURATION_MS: 1100, triggerSweep: target => target.triggerPointAt() }
+      : ({ catAudio: { playAgentNotice: kind => sounds.push(kind) } }),
+    Math: Object.assign(Object.create(Math), { random: () => 0 }),
     performance: { now: () => now },
-    document: { createElement: element },
+    document: { createElement: () => element(animate) },
+    requestAnimationFrame: fn => context.window.setTimeout(fn, 1),
+    cancelAnimationFrame: key => timers.delete(key),
     window: {
+      matchMedia: () => ({ matches: true }),
       setTimeout(fn, ms) { timers.set(++id, { fn, at: now + ms }); return id; },
       clearTimeout(id) { timers.delete(id); },
     },
@@ -89,7 +106,7 @@ for (const is3d of [false, true]) {
   test(`auto-typing preference gates events and switches immediately (${is3d ? '3D' : '2D'})`, () => {
     const h = harness(is3d, false);
     h.send('A', 'working', { autoType: true });
-    h.advance(1000);
+    h.advance(1200);
     assert.equal(h.keyDownCount(), 0);
     assert.equal(h.status(), 'working');
     h.controller.setAutoTypingEnabled(true);
@@ -112,9 +129,10 @@ for (const is3d of [false, true]) {
     const h = harness(is3d);
     h.send('A', 'working'); h.send('B', 'working'); h.send('B', 'done');
     assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
+    h.advance(1800);
     assert.equal(h.bubble.children.length, 2);
-    assert.equal(h.bubble.children[0].dataset.tone, 'working');
-    assert.equal(h.bubble.children[1].dataset.tone, 'done');
+    assert.equal(h.bubble.children[0].dataset.tone, 'done');
+    assert.equal(h.bubble.children[1].dataset.tone, 'working');
     assert.deepEqual(h.actions, []);
     h.advance(7000);
     assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
@@ -129,12 +147,13 @@ test('waiting remains visible while another session works, even past its old TTL
   h.advance(100_000);
   assert.equal(h.status(), 'waiting'); assert.equal(h.typing(), true);
   assert.equal(h.bubble.children.length, 2);
-  assert.match(h.bubble.children[0].textContent, /Codex · one：等你确认/);
-  assert.match(h.bubble.children[1].textContent, /Codex · two：写代码/);
+  assert.match(h.bubble.children[0].textContent, /one · 等你确认/);
+  assert.match(h.bubble.children[1].textContent, /two · 写代码/);
   h.controller.handleEvent({ kind: 'bubble', text: 'unrelated' });
   assert.match(h.bubble.textContent, /等你确认/);
   h.send('Codex', 'working', { sessionId: 'one' });
   assert.equal(h.status(), 'working');
+  h.advance(1700);
   assert.equal(h.bubble.children[0].dataset.tone, 'working');
   assert.equal(h.bubble.children[1].dataset.tone, 'working');
 });
@@ -163,11 +182,12 @@ test('bubble and action notices coexist with session rows without stopping work'
   const h = harness();
   h.send('A', 'working');
   h.controller.handleEvent({ kind: 'bubble', source: 'B', text: 'FYI', ttlMs: 1200 });
+  h.advance(5);
   assert.match(h.bubble.textContent, /FYI/);
   assert.equal(h.bubble.children.length, 2);
-  assert.match(h.bubble.children[0].textContent, /A：写代码/);
+  assert.match(h.bubble.children[0].textContent, /未命名会话 · 写代码/);
   h.advance(1300); assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
-  assert.match(h.bubble.textContent, /A/);
+  assert.match(h.bubble.children[0].title, /A/);
   h.controller.handleEvent({ kind: 'action', action: 'curious', text: 'look', ttlMs: 1200 });
   h.advance(1300); assert.equal(h.status(), 'working'); assert.equal(h.typing(), true);
 });
@@ -198,6 +218,7 @@ test('privacy hides animation but retains lifecycle updates for resume', () => {
   assert.equal(h.visible(), false); assert.equal(h.typing(), false);
   assert.deepEqual(h.actions, []); assert.deepEqual(h.sounds, []);
   h.controller.setPrivacyMode(false);
+  h.advance(5);
   assert.equal(h.status(), 'waiting'); assert.equal(h.visible(), true);
   assert.deepEqual(h.actions, []);
 });
@@ -238,14 +259,16 @@ test('session rows retain their DOM identity and order across updates and indepe
   const h = harness();
   h.send('Codex', 'working', { sessionId: 'first', text: 'edit' });
   h.send('Codex', 'waiting', { sessionId: 'second' });
+  h.advance(3300);
   const [first, second] = h.bubble.children;
   h.send('Codex', 'error', { sessionId: 'first', text: 'build failed' });
   assert.equal(h.bubble.children[0], first);
   assert.equal(h.bubble.children[1], second);
+  h.advance(1700);
   assert.equal(first.dataset.tone, 'error');
   assert.match(first.textContent, /build failed/);
   h.send('Codex', 'done', { sessionId: 'first', ttlMs: 1200 });
-  h.advance(1300);
+  h.advance(5000);
   assert.deepEqual(h.bubble.children, [second]);
   assert.equal(second.dataset.tone, 'waiting');
 });
@@ -255,6 +278,7 @@ test('children remain inside their session and retain position when the parent e
   h.send('Codex', 'working', { sessionId: 'first' });
   h.send('Codex', 'working', { sessionId: 'second' });
   h.send('Codex', 'waiting', { sessionId: 'first', agentId: 'child', parentAgentId: 'main' });
+  h.advance(3400);
   assert.equal(h.bubble.children.length, 2);
   const first = h.bubble.children[0];
   assert.match(first.textContent, /子任务：等你确认/);
@@ -264,6 +288,7 @@ test('children remain inside their session and retain position when the parent e
   assert.equal(h.bubble.children[0], first);
   assert.equal(first.dataset.tone, 'waiting');
   h.send('Codex', 'done', { sessionId: 'first', agentId: 'child', parentAgentId: 'main' });
+  h.advance(1700);
   assert.equal(first.dataset.tone, 'done');
   assert.equal(h.bubble.children[1].dataset.tone, 'working');
 });
@@ -274,9 +299,10 @@ test('session grouping includes source and unidentified agents fall back to thei
   h.send('Claude', 'waiting', { sessionId: 'same' });
   h.send('Codex', 'thinking', { agentId: 'agent1' });
   h.send('Codex', 'error', { agentId: 'agent2' });
+  h.advance(5000);
   assert.equal(h.bubble.children.length, 4);
-  assert.match(h.bubble.children[0].textContent, /Codex · same/);
-  assert.match(h.bubble.children[1].textContent, /Claude · same/);
+  assert.match(h.bubble.children[0].title, /Codex\n会话 · same/);
+  assert.match(h.bubble.children[1].title, /Claude\n会话 · same/);
   assert.match(h.bubble.children[2].textContent, /agent1/);
   assert.match(h.bubble.children[3].textContent, /agent2/);
 });
@@ -286,9 +312,23 @@ test('an unrelated session update does not erase a temporary notice', () => {
   h.send('A', 'working');
   h.controller.handleEvent({ kind: 'bubble', source: 'B', text: '<b>plain text</b>', ttlMs: 1200 });
   h.send('A', 'thinking');
+  h.advance(5);
   assert.equal(h.bubble.children.length, 2);
   assert.match(h.bubble.children[1].firstElementChild.textContent, /<b>plain text<\/b>/);
   h.advance(1300);
   assert.equal(h.bubble.children.length, 1);
   assert.equal(h.bubble.children[0].dataset.tone, 'thinking');
+});
+
+
+test('main session keys coexist with custom parent and child identities', () => {
+  const h = harness();
+  h.send('Codex', 'working', { session: 'Build' });
+  h.send('Claude', 'waiting', { sessionId: 'review', sessionName: 'Review' });
+  h.send('Codex', 'waiting', { sessionId: 'Build', agentId: 'child', parentAgentId: 'root' });
+  h.advance(3400);
+  assert.equal(h.bubble.children.length, 2);
+  assert.match(h.bubble.children[0].title, /Build/);
+  assert.match(h.bubble.children[0].textContent, /1 个待确认/);
+  assert.match(h.bubble.children[1].title, /Review/);
 });
