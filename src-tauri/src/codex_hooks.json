@@ -1,0 +1,103 @@
+{
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "kurocat",
+          "tool": "codex_lifecycle",
+          "input": {
+            "hook_event_name": "${hook_event_name}",
+            "session_id": "${session_id}"
+          },
+          "timeout": 3
+        }
+      ]
+    }
+  ],
+  "PreToolUse": [
+    {
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "kurocat",
+          "tool": "codex_lifecycle",
+          "input": {
+            "hook_event_name": "${hook_event_name}",
+            "session_id": "${session_id}",
+            "tool_name": "${tool_name}"
+          },
+          "timeout": 3
+        }
+      ]
+    }
+  ],
+  "PermissionRequest": [
+    {
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "kurocat",
+          "tool": "codex_lifecycle",
+          "input": {
+            "hook_event_name": "${hook_event_name}",
+            "session_id": "${session_id}",
+            "tool_name": "${tool_name}",
+            "permission_mode": "${permission_mode}"
+          },
+          "timeout": 3
+        }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "kurocat",
+          "tool": "codex_lifecycle",
+          "input": {
+            "hook_event_name": "${hook_event_name}",
+            "session_id": "${session_id}",
+            "tool_name": "${tool_name}",
+            "tool_response": "${tool_response}"
+          },
+          "timeout": 3
+        }
+      ]
+    }
+  ],
+  "Interrupt": [
+    {
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "kurocat",
+          "tool": "codex_lifecycle",
+          "input": {
+            "hook_event_name": "${hook_event_name}",
+            "session_id": "${session_id}"
+          },
+          "timeout": 3
+        }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "mcp_tool",
+          "server": "kurocat",
+          "tool": "codex_lifecycle",
+          "input": {
+            "hook_event_name": "${hook_event_name}",
+            "session_id": "${session_id}"
+          },
+          "timeout": 3
+        }
+      ]
+    }
+  ]
+}

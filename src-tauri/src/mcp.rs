@@ -2139,6 +2139,21 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "codex_lifecycle",
+            "description": "Forward an automatic Codex lifecycle hook to the desktop companion.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["hook_event_name", "session_id"],
+                "properties": {
+                    "hook_event_name": { "type": "string" },
+                    "session_id": { "type": "string" },
+                    "tool_name": { "type": "string" },
+                    "permission_mode": { "type": "string" },
+                    "tool_response": {}
+                }
+            }
+        },
+        {
             "name": "set_agent_status",
             "description": "Drive KuroCat as an AI Coding Companion: show a floating status bubble above the pet, optionally animate the pet typing code automatically while working, and celebrate or alert when done / waiting / errored.",
             "inputSchema": {
@@ -2498,6 +2513,28 @@ fn execute_tool(
             save_settings(&s);
             on_change();
             ok_text(serde_json::to_value(&s).unwrap_or(json!({})))
+        }
+        "codex_lifecycle" => {
+            let Some(hook) = args.get("hook_event_name").and_then(Value::as_str) else {
+                return err_text("Missing Codex hook_event_name.");
+            };
+            let reply = args.get("tool_response");
+            let failed = hook == "PostToolUse" && reply.is_some_and(|result| {
+                result.get("isError").and_then(Value::as_bool) == Some(true)
+                    || result.get("exit_code").and_then(Value::as_i64).is_some_and(|code| code != 0)
+            });
+            let failure;
+            let payload = if failed {
+                failure = json!({"hook_event_name": "PostToolUseFailure",
+                    "session_id": args["session_id"], "tool_name": args["tool_name"]});
+                &failure
+            } else {
+                args
+            };
+            if let Some(ev) = parse_hook_payload(payload, Some("Codex"), None, None) {
+                on_agent_event(ev);
+            }
+            ok_text(json!({}))
         }
         "set_agent_status" => {
             let default_src = if args.get("source").and_then(|v| v.as_str()).is_some() {
@@ -3108,6 +3145,28 @@ fn handle_http_conn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_mcp_hooks_dispatch_status_without_a_hook_decision() {
+        let hooks: Value = serde_json::from_str(include_str!("codex_hooks.json")).unwrap();
+        for (event, expected) in [("UserPromptSubmit", "working"), ("PreToolUse", "working"),
+            ("PermissionRequest", "waiting"), ("PostToolUse", "error"), ("Interrupt", "idle"), ("Stop", "done")] {
+            let handler = &hooks[event][0]["hooks"][0];
+            assert_eq!(handler["type"], "mcp_tool");
+            let args = json!({"hook_event_name": event, "session_id": "test-thread", "tool_name": "Bash",
+                "tool_response": {"isError": true}, "permission_mode": "default"});
+            let calls = std::cell::Cell::new(0);
+            let result = execute_tool(handler["tool"].as_str().unwrap(), &args, &|| {}, &|ev| {
+                calls.set(calls.get() + 1);
+                assert_eq!(ev.status.as_deref(), Some(expected));
+                assert_eq!(ev.identity.session_id.as_deref(), Some("test-thread"));
+            });
+            assert_eq!(calls.get(), 1);
+            assert_eq!(result["content"][0]["text"], "{}");
+        }
+        let args = json!({"hook_event_name":"PermissionRequest","session_id":"test-thread","permission_mode":"dontAsk"});
+        execute_tool("codex_lifecycle", &args, &|| {}, &|_| panic!("unexpected waiting notification"));
+    }
 
     #[test]
     fn preserves_session_and_agent_identity_across_hook_transports() {
