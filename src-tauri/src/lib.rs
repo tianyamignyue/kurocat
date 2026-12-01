@@ -3143,10 +3143,8 @@ fn run_windows_native_drag(app: AppHandle, initial_cursor: Option<(i32, i32)>) -
     }
     drop(guard);
     save_window_pos_inner(app.clone());
-    if ins.is_active() {
-        // Re-clamp top/left/right bubble aprons to the new monitor & screen edges.
-        bubble_headroom::collapse(&app);
-    }
+    // Re-evaluate limits at the drop position without shrinking the WebView first.
+    let _ = app.emit_to("main", "kuro-bubble-headroom-recheck", ());
     true
 }
 

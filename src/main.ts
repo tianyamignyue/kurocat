@@ -550,6 +550,7 @@ let bubbleHeadroomEpoch = 0;
 let lastBubbleReqTop = 0;
 let lastBubbleReqHoriz = 0;
 let bubbleHeadroomInFlight = false;
+let bubbleHeadroomRecheckPending = false;
 let bubbleHeadroomQueuedReq: BubbleHeadroomRequest | null = null;
 let bubbleHeadroomShrinkTimer: number | null = null;
 let bubbleLayoutRafId: number | null = null;
@@ -649,6 +650,7 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
   const curHoriz = Math.round(appliedBubbleLeftLog + appliedBubbleRightLog);
   if (
     !bubbleHeadroomInFlight &&
+    !bubbleHeadroomRecheckPending &&
     ((targetTop === curTop && targetHoriz === curHoriz) ||
       (targetTop === lastBubbleReqTop && targetHoriz === lastBubbleReqHoriz))
   ) {
@@ -695,6 +697,7 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
     }
   }
 
+  bubbleHeadroomRecheckPending = false;
   const reqEpoch = bubbleHeadroomEpoch;
   lastBubbleReqTop = targetTop;
   lastBubbleReqHoriz = targetHoriz;
@@ -763,6 +766,10 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
       bubbleHeadroomInFlight = false;
       const queued = bubbleHeadroomQueuedReq;
       bubbleHeadroomQueuedReq = null;
+      if (bubbleHeadroomRecheckPending) {
+        scheduleAgentBubbleLayout();
+        return;
+      }
       if (
         queued !== null &&
         reqEpoch === bubbleHeadroomEpoch &&
@@ -781,7 +788,9 @@ function syncAgentBubbleLayout(): void {
   const needsGrow = neededHeadroomLog > currentTop || neededHorizLog > currentHoriz;
   const needsShrink = neededHeadroomLog < currentTop || neededHorizLog < currentHoriz;
 
-  if (needsGrow) {
+  if (bubbleHeadroomRecheckPending) {
+    flushBubbleHeadroomRequest({ top: neededHeadroomLog, horiz: neededHorizLog });
+  } else if (needsGrow) {
     if (bubbleHeadroomShrinkTimer !== null) {
       window.clearTimeout(bubbleHeadroomShrinkTimer);
       bubbleHeadroomShrinkTimer = null;
@@ -2827,6 +2836,11 @@ async function bootstrap(): Promise<void> {
   await listen<{ stageId: number }>('kuro-handover-stage-cancelled', (ev) => {
     document.documentElement.style.removeProperty('--pet-stage-w');
     engine3d?.onDesktopStageCancelled(ev.payload.stageId);
+  });
+
+  await listen('kuro-bubble-headroom-recheck', () => {
+    bubbleHeadroomRecheckPending = true;
+    scheduleAgentBubbleLayout();
   });
 
   await listen<number | null>('kuro-bubble-headroom-reset', (ev) => {
