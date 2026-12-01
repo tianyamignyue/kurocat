@@ -468,8 +468,10 @@ export class AgentCompanionController {
       }
     }
     this.queueNextPoint();
-    // Keep each group's existing session order; only completed sessions move above active ones.
-    rows.sort((a, b) => Number(b.tone === 'done') - Number(a.tone === 'done'));
+    // A returning session gets a new slot after its previous row has disappeared.
+    const visibleOrder = new Map(Array.from(this.sessionRows.keys(), (key, index) => [key, index]));
+    rows.sort((a, b) => Number(b.tone === 'done') - Number(a.tone === 'done')
+      || (visibleOrder.get(a.key) ?? visibleOrder.size) - (visibleOrder.get(b.key) ?? visibleOrder.size));
     if (this.notice) {
       rows.push({ key: 'notice', source: this.notice.event.source || 'AI',
         label: this.notice.event.sessionName || '通知',
