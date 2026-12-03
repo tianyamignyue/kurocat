@@ -6,10 +6,15 @@ const vm = require('node:vm');
 const path = require('node:path');
 const ts = require('typescript');
 
-const code = ts.transpileModule(
-  fs.readFileSync(path.join(__dirname, '../src/agentCompanion.ts'), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
-).outputText;
+function compile(name) {
+  return ts.transpileModule(
+    fs.readFileSync(path.join(__dirname, '../src', name), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+}
+const code = compile('agentCompanion.ts');
+const labels = { exports: {} };
+vm.runInNewContext(compile('agentCompanionLabel.ts'), labels);
 
 function element(animate) {
   const classes = new Set();
@@ -37,7 +42,7 @@ function element(animate) {
   };
 }
 
-function harness(is3d = false, autoTypingEnabled = true) {
+function harness(is3d = false, autoTypingEnabled = true, isTypingBlocked) {
   let now = 10_000;
   let id = 0;
   const timers = new Map();
@@ -65,6 +70,7 @@ function harness(is3d = false, autoTypingEnabled = true) {
   const context = {
     exports: {}, require: module => module === './pointingAction'
       ? { POINT_DURATION_MS: 1100, triggerSweep: target => target.triggerPointAt() }
+      : module === './agentCompanionLabel' ? labels.exports
       : ({ catAudio: { playAgentNotice: kind => sounds.push(kind) } }),
     Math: Object.assign(Object.create(Math), { random: () => 0 }),
     performance: { now: () => now },
@@ -80,6 +86,7 @@ function harness(is3d = false, autoTypingEnabled = true) {
   vm.runInNewContext(code, context);
   const controller = new context.exports.AgentCompanionController({
     bubbleEl: bubble, getTarget: () => target, is3DTarget: () => is3d, allowSound: () => true,
+    isTypingBlocked,
   });
   if (autoTypingEnabled) controller.setAutoTypingEnabled(true);
   return {
@@ -103,6 +110,29 @@ function harness(is3d = false, autoTypingEnabled = true) {
 }
 
 for (const is3d of [false, true]) {
+  test(`exclusive activity keeps rows current and releases the paws (${is3d ? '3D' : '2D'})`, () => {
+    let blocked = false;
+    const h = harness(is3d, true, () => blocked);
+    h.send('ZCode', 'working', { session: 'sess_814b715b-056c-4548-95b8-7a8442952a48' });
+    h.advance(1200);
+    blocked = true;
+    h.controller.syncExternalActivityState();
+    assert.equal(h.typing(), false);
+    assert.equal(h.pressedKeys.size, 0);
+    h.send('ZCode', 'waiting', { session: 'sess_814b715b-056c-4548-95b8-7a8442952a48' });
+    assert.equal(h.bubble.children[0].dataset.tone, 'waiting');
+    assert.match(h.bubble.textContent, /ZCode/);
+    assert.doesNotMatch(h.bubble.textContent, /sess_/);
+    h.controller.handleEvent({ kind: 'action', action: 'sleep' });
+    assert.deepEqual(h.actions, []);
+    h.send('other', 'working');
+    assert.equal(h.bubble.children.length, 2);
+    assert.equal(h.typing(), false);
+    blocked = false;
+    h.controller.syncExternalActivityState();
+    assert.equal(h.typing(), true);
+  });
+
   test(`auto-typing preference gates events and switches immediately (${is3d ? '3D' : '2D'})`, () => {
     const h = harness(is3d, false);
     h.send('A', 'working', { autoType: true });

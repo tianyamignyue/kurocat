@@ -1,4 +1,5 @@
 import { catAudio } from './audio';
+import { resolveDisplayLabel } from './agentCompanionLabel';
 import { POINT_DURATION_MS, triggerSweep, type PointingTarget } from './pointingAction';
 import './agentCompanion.css';
 import codexIcon from './assets/agents/codex.png';
@@ -72,27 +73,6 @@ const RIGHT_CODING_VKS: readonly number[] = [
   0x36, 0x37, 0x38, 0x39, 0x30,
 ];
 
-/** Detect opaque hex/UUID/thread identifiers so bubbles display a clean client name instead of raw IDs. */
-function isOpaqueSessionId(raw: string): boolean {
-  const s = raw.trim();
-  if (!s) return true;
-  if (/^dsh:/i.test(s)) return true;
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
-  if (/^[0-9a-f_-]{14,}$/i.test(s)) return true;
-  if (/^(sess|session|thread|conv|turn|task|t)[_-]?[0-9a-f]{4,}$/i.test(s)) return true;
-  return false;
-}
-
-function resolveDisplayLabel(session: string | undefined, source: string | undefined, key: string): string {
-  const cleanSession = session?.trim() || '';
-  const cleanSource = source?.trim() || '';
-  if (cleanSession && !isOpaqueSessionId(cleanSession)) {
-    return cleanSession;
-  }
-  if (cleanSource) return cleanSource;
-  return isOpaqueSessionId(key) ? 'AI' : key;
-}
-
 export interface AgentBubbleAnchorInput {
   stageHeight: number;
   peekEdge: 'none' | 'left' | 'right';
@@ -149,6 +129,7 @@ export interface AgentCompanionOptions {
   getTarget: () => AgentCompanionTarget | null;
   is3DTarget: () => boolean;
   allowSound: () => boolean;
+  isTypingBlocked?: () => boolean;
   onLayoutChange?: () => void;
 }
 
@@ -187,6 +168,7 @@ export class AgentCompanionController {
   private readonly getTarget: () => AgentCompanionTarget | null;
   private readonly is3DTarget: () => boolean;
   private readonly allowSound: () => boolean;
+  private readonly isTypingBlocked?: () => boolean;
 
   private readonly onLayoutChange?: () => void;
 
@@ -228,7 +210,14 @@ export class AgentCompanionController {
     this.getTarget = opts.getTarget;
     this.is3DTarget = opts.is3DTarget;
     this.allowSound = opts.allowSound;
+    this.isTypingBlocked = opts.isTypingBlocked;
     this.onLayoutChange = opts.onLayoutChange;
+  }
+
+  /** Keep session rows live while the fishing or feeding activity owns the paws. */
+  public syncExternalActivityState(): void {
+    if (this.isTypingBlocked?.()) this.cancelPointing();
+    this.renderState();
   }
 
   public setPrivacyMode(active: boolean): void {
@@ -263,7 +252,7 @@ export class AgentCompanionController {
 
     if (ev.kind === 'action' || ev.kind === 'bubble') {
       if (!this.privacyPaused && ev.kind === 'action' && ev.action) {
-        this.dispatchAction(ev.action, this.getTarget(), this.is3DTarget());
+        if (!this.isTypingBlocked?.()) this.dispatchAction(ev.action, this.getTarget(), this.is3DTarget());
         if (ev.sound && this.allowSound()) {
           this.playNoticeThrottled(ev.action === 'angry' ? 'error' : 'done');
         }
@@ -344,7 +333,7 @@ export class AgentCompanionController {
       this.hideBubble();
       return;
     }
-    if (this.autoTypingEnabled
+    if (this.autoTypingEnabled && !this.isTypingBlocked?.()
       && running.some(s => s.status === 'working' ? s.event.autoType !== false : s.event.autoType)) {
       this.startAutoTyping();
     } else {
@@ -352,7 +341,7 @@ export class AgentCompanionController {
     }
     this.renderSessionRows(now, updated);
     if (!changed) return;
-    const target = this.getTarget();
+    const target = this.isTypingBlocked?.() ? null : this.getTarget();
     const is3d = this.is3DTarget();
     const status = changed.status;
     const parentFinished = [...this.agents.values()].some(s => !s.isChild && s.status === 'done'
@@ -523,7 +512,7 @@ export class AgentCompanionController {
       if (!this.autoTyping) return;
 
       const now = performance.now();
-      if (this.privacyPaused || now < this.realUserInputUntil || now < this.pointingUntil) {
+      if (this.privacyPaused || this.isTypingBlocked?.() || now < this.realUserInputUntil || now < this.pointingUntil) {
         this.scheduleNextVirtualKey(260);
         return;
       }
@@ -609,6 +598,7 @@ export class AgentCompanionController {
     }
     // Hold each changed row at its last presented content until its gesture can start.
     const desiredKeys = new Set(rows.map(row => row.key));
+    const gesturesBlocked = Boolean(this.isTypingBlocked?.());
     for (const key of this.pendingPointKeys) {
       if (!desiredKeys.has(key) && !this.presentedRows.has(key)) this.pendingPointKeys.delete(key);
     }
@@ -618,6 +608,10 @@ export class AgentCompanionController {
           if (this.sweep?.key === key) this.stopSweep();
           this.pendingPointKeys.add(key);
         }
+        continue;
+      }
+      if (gesturesBlocked) {
+        this.presentedRows.delete(key);
         continue;
       }
       if (!this.exitKeys.has(key)) {
@@ -633,7 +627,7 @@ export class AgentCompanionController {
       const previous = this.presentedRows.get(item.key);
       const changed = !previous || previous.tone !== item.tone || previous.label !== item.label || previous.source !== item.source
         || previous.detail !== item.detail || previous.children !== item.children;
-      if (item.key !== presentKey && changed && item.key === updatedKey) {
+      if (!gesturesBlocked && item.key !== presentKey && changed && item.key === updatedKey) {
         this.pendingPointKeys.add(item.key);
       }
       if (item.key !== presentKey && this.pendingPointKeys.has(item.key)) {
