@@ -1,5 +1,6 @@
 import { PointingAction, type PawGesture, type PointingPriority, type PointTargetSource } from './pointingAction';
 import { PawForeground } from './pawForeground';
+import { TailKeyIk } from './tailKeyIk';
 import * as THREE from 'three';
 import {
   resolveCatContour,
@@ -54,6 +55,7 @@ const EYE_MAX_RX = 0.175;
 const EYE_MAX_RY = 0.160;
 const Z_SCALE = 0.82;
 const BODY_H = 1.98;
+const TAIL_KEY_TIP_RADIUS = 0.045;
 const HEAD_CY = 1.56;
 
 interface PawTrack3D {
@@ -1439,6 +1441,7 @@ export class KuroCatEngine3D {
     new THREE.Vector3(1.36, 0.56, -0.16),
     new THREE.Vector3(1.48, 0.62, -0.14),
   ];
+  private readonly tailKeyIk = new TailKeyIk(this.tailRestPts);
   private readonly tailSleepPts = [
     new THREE.Vector3(0.56, 0.12, -0.14),
     new THREE.Vector3(0.96, 0.10, 0.02),
@@ -4333,10 +4336,10 @@ export class KuroCatEngine3D {
     this.wakeAt = -100;
     this.isCross = false;
     const targetId = this.desk.getKeyById('enter') ? 'enter' : 'space';
-    this.triggerTailKey(targetId, targetId === 'enter' ? 'Enter' : 'Space');
-    window.setTimeout(() => {
-      if (this.tailTap.keyId === targetId) this.tailTap.down = false;
-    }, 180);
+    const key = this.desk.getKeyById(targetId);
+    if (!key) return;
+    this.pressKeyWithLimb(targetId, key.x, targetId === 'enter' ? 'Enter' : 'Space', true);
+    window.setTimeout(() => this.onKeyUp(key.spec.vkCodes[0]), 180);
   }
 
   public triggerHappyDemo(durSec = 2.6): void {
@@ -4912,29 +4915,37 @@ export class KuroCatEngine3D {
           (this.desk.isRightEdgeTailKey(k.spec.id) ||
             (this.tailKeyMode === 'smart' && (k.spec.id === 'space' || k.spec.id === 'enter')));
     const bubble = formatBubbleForVk(vk, k.spec, this.desk.getLayoutId()) || k.spec.label || k.spec.id;
-    if (useTail) {
-      this.triggerTailKey(k.spec.id, bubble);
-      return;
+    this.pressKeyWithLimb(k.spec.id, k.x, bubble, useTail);
+  }
+
+  private pressKeyWithLimb(id: string, keyX: number, bubble: string, preferTail: boolean): void {
+    const keyWorld = this.desk.keyTopWorld(id, this.tmpV1);
+    if (preferTail) {
+      const contact = this.tmpV2.copy(keyWorld);
+      contact.y += TAIL_KEY_TIP_RADIUS;
+      if (this.tailKeyIk.canReach(this.tailCurve.points[0], contact)) {
+        this.triggerTailKey(id, bubble);
+        return;
+      }
     }
 
     const mousingNow = this.isMousing();
-    const isLeftSideScreen = k.x < 0.05;
+    const isLeftSideScreen = keyX < 0.05;
     const pawKey: 'L' | 'R' = mousingNow ? 'R' : isLeftSideScreen ? 'L' : 'R';
     const paw = this.paws[pawKey];
     paw.from.copy(paw.pos);
-    paw.keyId = k.spec.id;
+    paw.keyId = id;
     paw.t0 = this.elapsed;
     paw.lastActive = this.elapsed;
-    const keyWorld = this.desk.keyTopWorld(k.spec.id, this.tmpV1);
     paw.dur = clamp(paw.pos.distanceTo(keyWorld) * 0.085, 0.048, 0.095);
     paw.down = true;
-    this.desk.setKeyDown(k.spec.id, true);
+    this.desk.setKeyDown(id, true);
 
     this.sSquash.kick(0.32);
     this.sPitch.kick(0.75);
     this.nameTag3d.onTypingImpulse(paw.side);
     if (this.showKeyBubbles) {
-      this.spawnKeyPopup(k.spec.id, bubble, paw.side);
+      this.spawnKeyPopup(id, bubble, paw.side);
     }
   }
 
@@ -7189,16 +7200,29 @@ export class KuroCatEngine3D {
       }
     } else if (this.tailTap.reach > 0.01 && this.tailTap.keyId) {
       const tipWorld = this.desk.keyTopWorld(this.tailTap.keyId, this.tailTap.tip);
-      tipWorld.y += this.tailTap.hover + 0.045;
+      tipWorld.y += this.tailTap.hover + TAIL_KEY_TIP_RADIUS;
       const root = this.tailCurve.points[0];
+      const body = this.catRoot.position;
+      const outsideX = root.x + 0.40;
+      const frontZ = Math.max(body.z + 0.80, tipWorld.z - 0.12);
       this.tmpTailPath[0].set(root.x + 0.36, 0.28, root.z + 0.22);
-      this.tmpTailPath[1].set(tipWorld.x + 0.36, 0.30, mix(root.z, tipWorld.z, 0.52));
-      this.tmpTailPath[2].set(tipWorld.x + 0.26, 0.32, tipWorld.z - 0.06);
-      this.tmpTailPath[3].set(tipWorld.x + 0.12, mix(0.32, tipWorld.y + 0.02, 0.5), tipWorld.z + 0.02);
+      this.tmpTailPath[1].set(outsideX, 0.30, frontZ);
+      this.tmpTailPath[2].set(mix(outsideX, tipWorld.x, 0.48), 0.32, Math.max(frontZ, tipWorld.z));
+      this.tmpTailPath[3].set(mix(outsideX, tipWorld.x, 0.82), mix(0.32, tipWorld.y, 0.5), tipWorld.z + 0.03);
       for (let i = 1; i < this.tailCurve.points.length; i++) {
         const dst = i - 1 < 4 ? this.tmpTailPath[i - 1] : tipWorld;
-        this.tailCurve.points[i].lerp(dst, this.tailTap.reach);
+        // Sweep around the body on approach and release. A straight blend cuts
+        // across the belly when a key lies on the opposite side of the cat.
+        const pt = this.tailCurve.points[i];
+        const x = pt.x - body.x, z = pt.z - body.z;
+        const dx = dst.x - body.x, dz = dst.z - body.z;
+        const reach = this.tailTap.reach;
+        const turn = Math.atan2(x * dz - z * dx, x * dx + z * dz);
+        const angle = Math.atan2(z, x) + reach * turn;
+        const radius = mix(Math.hypot(x, z), Math.hypot(dx, dz), reach);
+        pt.set(body.x + radius * Math.cos(angle), mix(pt.y, dst.y, reach), body.z + radius * Math.sin(angle));
       }
+      this.tailKeyIk.solve(this.tailCurve.points);
     }
 
     const tailActive = this.tailTap.down || t - this.tailTap.landAt < 0.28;
