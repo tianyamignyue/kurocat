@@ -108,9 +108,9 @@ export function computeAgentBubbleAnchor(input: AgentBubbleAnchorInput): AgentBu
   } else if (isDafeiyu) {
     headTopFrac = layout === '108' ? 0.195 : layout === '98' ? 0.205 : 0.215;
   } else if (input.is3D) {
-    if (layout === '108') headTopFrac = input.headphonesOn ? 0.185 : 0.208;
-    else if (layout === '98') headTopFrac = input.headphonesOn ? 0.159 : 0.184;
-    else headTopFrac = input.headphonesOn ? 0.134 : 0.162;
+    if (layout === '108') headTopFrac = input.headphonesOn ? 0.070 : 0.085;
+    else if (layout === '98' || layout === '87') headTopFrac = input.headphonesOn ? 0.030 : 0.046;
+    else headTopFrac = input.headphonesOn ? 0.025 : 0.040;
   } else {
     if (layout === '108') headTopFrac = input.headphonesOn ? 0.112 : 0.145;
     else if (layout === '98') headTopFrac = input.headphonesOn ? 0.128 : 0.164;

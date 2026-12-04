@@ -17,12 +17,14 @@ export class PawIkCurve {
   private readonly extraReach = new Vector3();
   private readonly targetControl = new Vector3();
 
+  constructor(private readonly size = 1) {}
+
   apply(arm: PawCurve, wrist: Vector3, catWorld: Matrix4, action: PawIkAction, influence = 1): void {
     const weight = pawIkWeight(action, influence);
     if (weight <= 0.001) return;
     const profile = PAW_IK_PROFILES[action];
     this.pole.set(arm.s * profile.poleOut, profile.poleUp, profile.poleForward).transformDirection(catWorld);
-    solveTwoBoneIk(arm.shoulder, wrist, this.pole, profile.upperLength, profile.lowerLength,
+    solveTwoBoneIk(arm.shoulder, wrist, this.pole, profile.upperLength * this.size, profile.lowerLength * this.size,
       this.elbow, this.reachableWrist);
 
     // Elevate the rounded shoulder/elbow/wrist quadratic to the tube's cubic.
