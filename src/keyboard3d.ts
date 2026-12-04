@@ -1989,7 +1989,8 @@ export class KeyboardAndMouse3D {
     const U = layoutId === '108' ? 0.122 : layoutId === '87' ? 0.132 : layoutId === '98' ? 0.134 : 0.150;
     const CAP = U * (mac ? 0.92 : 0.87);
     const W = layout.totalUnits * U + 0.14;
-    const D = layout.totalRows * U + 0.14;
+    // Match the Keychron K8 Pro aluminum case (359 x 127 mm) around the 87-key grid.
+    const D = layoutId === '87' ? W * (127 / 359) : layout.totalRows * U + 0.14;
     this.boardWidth = W;
     this.boardH = mac ? 0.042 : 0.112;
     this.capH = mac ? 0.016 : layoutId === '108' ? 0.048 : layoutId === '87' ? 0.048 : layoutId === '98' ? 0.052 : 0.056;
