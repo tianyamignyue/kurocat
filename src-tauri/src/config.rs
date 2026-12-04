@@ -298,6 +298,7 @@ pub fn default_render_mode() -> String {
 pub fn normalize_render_mode(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "2d" => "2d".to_string(),
+        "pbr" => "pbr".to_string(),
         _ => "3d".to_string(),
     }
 }
@@ -1067,6 +1068,14 @@ pub fn create_desktop_shortcut() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pbr_render_mode_preserves_classic_defaults() {
+        assert_eq!(normalize_render_mode(" PBR "), "pbr");
+        assert_eq!(normalize_render_mode("2d"), "2d");
+        assert_eq!(normalize_render_mode("3d-flat"), "3d");
+        assert_eq!(AppSettings::default().render_mode, "3d");
+    }
 
     #[test]
     fn keyboard_layout_accepts_tkl_and_preserves_legacy_fallback() {

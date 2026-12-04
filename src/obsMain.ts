@@ -34,7 +34,7 @@ import {
   type ObsEyeAnchor,
 } from './obsEyeAnchor';
 
-type ObsRenderMode = '2d' | '3d';
+type ObsRenderMode = '2d' | '3d' | 'pbr';
 type ObsHeadphoneMode = 'auto' | 'on' | 'off';
 type LiveChromaColor = 'blue' | 'green' | 'magenta';
 
@@ -173,8 +173,8 @@ const overrideModeRaw = params.get('mode')?.trim().toLowerCase() || null;
 const overrideMode: ObsRenderMode | null =
   overrideModeRaw === '3d' || overrideModeRaw === '3d-flat'
     ? '3d'
-    : overrideModeRaw === '2d'
-      ? '2d'
+    : overrideModeRaw === '2d' || overrideModeRaw === 'pbr'
+      ? overrideModeRaw
       : null;
 const overrideCollarRaw = params.get('collar')?.trim().toLowerCase() || null;
 const overrideCollar: CollarColorId | null =
@@ -404,7 +404,7 @@ function computeObsGamepadOn(activeCat: CatSkinConfig | undefined): boolean {
 }
 
 function wantsObs3D(activeCat: CatSkinConfig | undefined, mode: ObsRenderMode): boolean {
-  return mode === '3d' &&
+  return mode !== '2d' &&
     !webglBlocked &&
     activeCat?.id !== 'dafeiyu';
 }
@@ -435,7 +435,7 @@ function syncObs3D(
 
   if (engine3d) {
     engine3d.showKeyBubbles = showBubbles;
-    engine3d.setRenderStyle('3d');
+    engine3d.setRenderStyle('3d', mode === 'pbr');
     if (activeCat && !engine3d.isHandoverActive()) engine3d.setCatSkin(activeCat);
     engine3d.setCollar(activeCat?.id === 'dafeiyu' ? 'none' : collar);
     engine3d.setNameTag(nameTagCfg);
@@ -501,7 +501,7 @@ function applyState(): void {
   const showBubbles =
     overrideBubbles !== null ? overrideBubbles : currentSettings.showKeyBubbles !== false;
   const mode: ObsRenderMode =
-    overrideMode || (currentSettings.renderMode === '2d' ? '2d' : '3d');
+    overrideMode || currentSettings.renderMode || '3d';
   const collar: CollarColorId =
     overrideCollar ||
     (currentSettings.collarColor === 'red' ||
@@ -540,7 +540,7 @@ function applyState(): void {
   const allowObsHandover = currentSettings.laoWuHandover !== false && !privacyActive;
 
   engine.setCatAppearance(nextObsId, activeCat);
-  if (!allowObsHandover || mode !== '3d' || nextObsId === 'dafeiyu' || webglBlocked) {
+  if (!allowObsHandover || mode === '2d' || nextObsId === 'dafeiyu' || webglBlocked) {
     engine3d?.cancelHandover();
   } else if (
     obsBreedChanged &&

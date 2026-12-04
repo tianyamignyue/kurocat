@@ -194,7 +194,12 @@ pub fn build_tray_items(s: &AppSettings, paused: bool) -> Vec<TrayItemSpec> {
     items.push(TrayItemSpec::check(
         "render:3d",
         t(lang, "menu.render_3d"),
-        s.render_mode != "2d",
+        s.render_mode == "3d",
+    ));
+    items.push(TrayItemSpec::check(
+        "render:pbr",
+        t(lang, "menu.render_pbr"),
+        s.render_mode == "pbr",
     ));
     items.push(TrayItemSpec::check(
         "render:2d",

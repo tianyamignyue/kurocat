@@ -66,7 +66,7 @@ import {
   t,
 } from './i18n';
 
-type DesktopRenderMode = '2d' | '3d';
+type DesktopRenderMode = '2d' | '3d' | 'pbr';
 type HeadphoneMode = 'auto' | 'on' | 'off';
 
 interface AppSettings {
@@ -1498,7 +1498,7 @@ function syncEngine3DState(): void {
       : 'none';
 
   engine3d.showKeyBubbles = settings.showKeyBubbles;
-  engine3d.setRenderStyle('3d');
+  engine3d.setRenderStyle('3d', settings.renderMode === 'pbr');
   if (activeCat && !engine3d.isHandoverActive()) {
     engine3d.setCatSkin(activeCat);
   }
@@ -2115,7 +2115,7 @@ function syncMenuUI(): void {
     }
     renderBreedPills();
 
-    const renderMode: DesktopRenderMode = settings.renderMode === '2d' ? '2d' : '3d';
+    const renderMode: DesktopRenderMode = settings.renderMode ?? '3d';
     menuEl.querySelectorAll<HTMLButtonElement>('[data-rendermode]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.rendermode === renderMode);
     });
@@ -2502,7 +2502,7 @@ async function confirmTailPicker(): Promise<void> {
 }
 
 async function applySettingsPatch(patch: Partial<AppSettings>): Promise<void> {
-  if (patch.renderMode === '3d') {
+  if (patch.renderMode === '3d' || patch.renderMode === 'pbr') {
     webgl3dUnavailable = false;
   }
   const seq = ++settingsPatchSeq;
@@ -4542,7 +4542,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const renderModeAttr = target.dataset.rendermode;
-    if (renderModeAttr === '2d' || renderModeAttr === '3d') {
+    if (renderModeAttr === '2d' || renderModeAttr === '3d' || renderModeAttr === 'pbr') {
       void applySettingsPatch({ renderMode: renderModeAttr });
       return;
     }
