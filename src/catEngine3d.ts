@@ -60,6 +60,10 @@ const Z_SCALE = 0.82;
 const BODY_H = 1.98;
 const TAIL_KEY_TIP_RADIUS = 0.045;
 const HEAD_CY = 1.56;
+// Half the visible height at the orbit anchor, in scene units, for the seated portrait.
+const FRAME_HALF_HEIGHT: Record<KeyboardLayoutId, number> = {
+  '65': 1.57, '87': 1.73, '98': 1.74, '108': 1.89, macbook: 1.57,
+};
 
 interface PawTrack3D {
   side: -1 | 1;
@@ -1503,7 +1507,7 @@ export class KuroCatEngine3D {
   private orbitElevTarget = 24.5;
   private readonly sOrbitAz = new Spring1D(0, 4.2, 0.86);
   private readonly sOrbitEl = new Spring1D(24.5, 4.2, 0.86);
-  private readonly camAnchor = new THREE.Vector3(0.06, 0.82, 0.36);
+  private readonly camAnchor = new THREE.Vector3(0.12, 0.82, 0.36);
 
   // State machine
   private currentSkin: CatSkinConfig | null = null;
@@ -1805,7 +1809,7 @@ export class KuroCatEngine3D {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.camera = new THREE.PerspectiveCamera(22, 1.35, 0.1, 100);
+    this.camera = new THREE.PerspectiveCamera(45, 1.35, 0.1, 100);
     this.desk = new KeyboardAndMouse3D(this.scene);
     this.desk.setGamepadHome(this.homePos.x, this.homePos.z + 0.98);
     this.pawMat = this.furSystem.createMaterial('PAW');
@@ -6110,11 +6114,13 @@ export class KuroCatEngine3D {
     const camKey = `${padVisible ? 1 : 0}|${effAz.toFixed(4)}|${el.toFixed(4)}|${layoutId}|${tabletPad}|${this.camera.aspect.toFixed(4)}|${this.renderScale.toFixed(3)}`;
     if (camKey !== this.lastCamKey) {
       this.lastCamKey = camKey;
-      const baseDist = layoutId === '108' ? 9.7 : layoutId === '87' ? 8.9 : layoutId === '98' ? 8.95 : 8.1;
-      const reqHalfW = (layoutId === '108' ? 1.98 : layoutId === '87' ? 1.77 : layoutId === '98' ? 1.79 : 1.56) + tabletPad * 0.12;
       const tanHalfFov = Math.tan((this.camera.fov * Math.PI) / 360);
-      const aspectFitDist = reqHalfW / (tanHalfFov * Math.max(0.55, this.camera.aspect));
-      const dist = Math.max(baseDist, aspectFitDist) / Math.max(0.25, this.renderScale);
+      const portraitDistance = FRAME_HALF_HEIGHT[layoutId] / (tanHalfFov * Math.min(1, this.camera.aspect));
+      const boardOffsetX = Math.abs(this.desk.boardGroup.position.x - this.camAnchor.x);
+      const deskHalfWidth = this.desk.getBoardWidth() * 0.5 + boardOffsetX + tabletPad * 0.12;
+      // The foreground desk needs its width closer to the lens than the orbit anchor.
+      const deskDistance = 0.80 + deskHalfWidth / (tanHalfFov * this.camera.aspect);
+      const dist = Math.max(portraitDistance, deskDistance) / Math.max(0.25, this.renderScale);
       this.camera.position.set(
         this.camAnchor.x + Math.sin(effAz) * Math.cos(el) * dist,
         this.camAnchor.y + Math.sin(el) * dist,
@@ -6126,7 +6132,7 @@ export class KuroCatEngine3D {
       if (!this.desktopStage?.geometry) {
         if (padVisible) {
           const aspect = this.camera.aspect;
-          const margin = 0.20 / reqHalfW;
+          const margin = 0.20 / deskHalfWidth;
           this.camera.setViewOffset(
             aspect,
             1,
