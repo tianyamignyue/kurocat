@@ -968,9 +968,9 @@ export class KeyboardAndMouse3D {
       depthTest: false,
     });
 
-    // Subtle playful KuroCat keyboard tilt matching original catEngine.ts
+    // Tilt the key bed toward the viewer while keeping the rows level in the front view.
     this.boardGroup.position.set(0.24, 0.015, 1.08);
-    this.boardGroup.rotation.set(0.06, -0.042, 0);
+    this.boardGroup.rotation.x = 0.06;
     this.deskGroup.add(this.boardGroup);
 
     // Build Cordless KuroCat Oval Split-Plate Mini Mouse
