@@ -24,6 +24,7 @@ import { HandoverStage, type HandoverStageHost } from './handoverStage';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatPhase, type TreatStatusSnapshot } from './treatTypes';
 import { computeAnchoredScreenGaze, type ScreenGazeAnchorPoint } from './obsEyeAnchor';
 import { buildRoyalCrown3D, WEARABLE_CROWN_CALIBRATION } from './fishingCatches3d';
+import type { FurDetailMode } from './furVolume3d';
 import {
   FurShaderSystem,
   resolveFurPalette3D,
@@ -141,6 +142,7 @@ function createCleanLimb(
     capStart?: boolean;
     capEnd?: boolean;
     withUVs?: boolean;
+    syncFins?: (mesh: THREE.Mesh) => void;
   },
 ): SimpleLimb3D {
   const order = opts.order ?? 0;
@@ -164,6 +166,7 @@ function createCleanLimb(
     caps,
     update(point, radius) {
       fill.update(point, radius);
+      opts.syncFins?.(fill.mesh);
       capTs.forEach((t, idx) => {
         point(t, tmp);
         const r = Math.max(0.002, radius(t));
@@ -1290,7 +1293,7 @@ export class KuroCatEngine3D {
   private bodyGeo: THREE.LatheGeometry;
   private earGeo: THREE.BufferGeometry;
   private disposed = false;
-  private readonly bodyMesh: THREE.Mesh;
+  private readonly bodyMesh: THREE.Mesh<THREE.LatheGeometry>;
   private outlineSamplePts: THREE.Vector3[];
   private currentContour: CatContourResolved = resolveCatContour(null);
   private lastContourKey = '';
@@ -2177,6 +2180,7 @@ export class KuroCatEngine3D {
       segments: 22,
       radial: 10,
       fill: this.furSystem.createMaterial('TAIL'),
+      syncFins: mesh => this.furSystem.syncMovingFins(mesh),
       withUVs: true,
       capGeoStart: this.capGeoStart,
       capGeoEnd: this.capGeoEnd,
@@ -2198,6 +2202,7 @@ export class KuroCatEngine3D {
         segments: 16,
         radial: 10,
         fill: this.furSystem.createMaterial('ARM', s),
+        syncFins: mesh => this.furSystem.syncMovingFins(mesh),
         withUVs: true,
         capGeoStart: this.capGeoStart,
         capGeoEnd: this.capGeoEnd,
@@ -2860,6 +2865,7 @@ export class KuroCatEngine3D {
     const oldBodyGeo = this.bodyGeo;
     this.bodyGeo = nextBodyGeo;
     this.bodyMesh.geometry = nextBodyGeo;
+    this.furSystem.updateDetailGeometry(this.bodyMesh);
     oldBodyGeo.dispose();
 
     // Update 3D ear geometry & mount offsets so ears sit cleanly on flat/wide/square crowns or fold/droop naturally
@@ -2905,6 +2911,7 @@ export class KuroCatEngine3D {
     this.earBaseScale = contour.earScale;
     for (const e of this.ears) {
       e.mesh.geometry = nextEarGeo;
+      this.furSystem.updateDetailGeometry(e.mesh);
       e.tilt = this.earBaseTilt;
       e.group.scale.set(this.earBaseScale, this.earBaseScale * 1.04, this.earBaseScale);
     }
@@ -3569,8 +3576,9 @@ export class KuroCatEngine3D {
     this.wakeRendering();
   }
 
-  public setRenderStyle(style: RenderStyle3D, physicalFur = false): void {
+  public setRenderStyle(style: RenderStyle3D, physicalFur = false, detail: FurDetailMode = 'base'): void {
     if (this.furSystem.setPhysical(this.scene, physicalFur && style === '3d')) this.wakeRendering();
+    if (this.furSystem.setDetail(this.scene, physicalFur && style === '3d' ? detail : 'base')) this.wakeRendering();
     if (this.renderStyle === style) return;
     if (this.film) this.cancelHandover();
     this.renderStyle = style;

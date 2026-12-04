@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FurDetail, FurDetailTiles, type FurDetailMode } from './furVolume3d';
 import type { CatSkinConfig, CatSpot } from './catSkins';
 
 const MAX_CUSTOM_SPOTS = 16;
@@ -544,11 +545,45 @@ export class FurShaderSystem {
   private readonly variants = new Map<THREE.ShaderMaterial, {
     create: (env: THREE.Texture) => THREE.MeshPhysicalMaterial;
     physical?: THREE.MeshPhysicalMaterial;
+    createDetail?: (mesh: THREE.Mesh, fibers: THREE.Texture) => FurDetail;
   }>();
   private studioMap?: THREE.DataTexture;
   private fiberNormals?: THREE.DataTexture;
   private portraitLights?: THREE.Group;
   private physicalEnabled = false;
+  private readonly detailTiles = new FurDetailTiles();
+  private readonly details = new Map<THREE.Mesh, FurDetail>();
+  private detailMode: FurDetailMode = 'base';
+
+  public setDetail(scene: THREE.Scene, mode: FurDetailMode): boolean {
+    if (mode === this.detailMode) return false;
+    const fibers = this.fiberNormals;
+    if (fibers && !this.details.size && mode !== 'base') {
+      const factories = new Map<THREE.Material, (mesh: THREE.Mesh, fibers: THREE.Texture) => FurDetail>();
+      for (const pair of this.variants.values()) {
+        if (pair.physical && pair.createDetail) factories.set(pair.physical, pair.createDetail);
+      }
+      const meshes: THREE.Mesh[] = [];
+      scene.traverse(obj => { if (obj instanceof THREE.Mesh) meshes.push(obj); });
+      for (const mesh of meshes) {
+        if (Array.isArray(mesh.material)) continue;
+        const create = factories.get(mesh.material);
+        if (create) this.details.set(mesh, create(mesh, fibers));
+      }
+    }
+    for (const detail of this.details.values()) detail.setMode(mode);
+    this.uniforms.uLayeredCoat.value = mode === 'base' ? 0 : 1;
+    this.detailMode = mode;
+    return true;
+  }
+
+  public updateDetailGeometry(mesh: THREE.Mesh): void {
+    this.details.get(mesh)?.updateGeometry();
+  }
+
+  public syncMovingFins(mesh: THREE.Mesh): void {
+    if (this.detailMode !== 'base') this.details.get(mesh)?.syncMovingRoots();
+  }
 
   public setPhysical(scene: THREE.Scene, enabled: boolean): boolean {
     if (this.physicalEnabled === enabled) return false;
@@ -588,6 +623,9 @@ export class FurShaderSystem {
   }
 
   public dispose(scene: THREE.Scene): void {
+    for (const detail of this.details.values()) detail.dispose();
+    this.details.clear();
+    this.detailTiles.dispose();
     this.setPhysical(scene, false);
     for (const pair of this.variants.values()) pair.physical?.dispose();
     this.variants.clear();
@@ -597,6 +635,7 @@ export class FurShaderSystem {
 
   constructor() {
     this.uniforms = {
+      uLayeredCoat: { value: 0 },
       uFur: { value: new THREE.Color('#141315') },
       uLight: { value: new THREE.Color('#f7f5ee') },
       uDark: { value: new THREE.Color('#141315') },
@@ -1105,6 +1144,8 @@ export class FurShaderSystem {
       defines,
     });
     this.variants.set(classic, {
+      createDetail: part === 'QUADRUPED' ? undefined : (mesh, fibers) =>
+        new FurDetail(mesh, defines, vertexInputs, furPattern, this.uniforms, fibers, this.detailTiles, ARM_ROOT_PUSH_GLSL),
       create: (envMap) => {
         const material = new THREE.MeshPhysicalMaterial({
           transparent: true,
@@ -1121,7 +1162,8 @@ export class FurShaderSystem {
         material.onBeforeCompile = (shader) => {
           Object.assign(shader.uniforms, this.uniforms);
           const pigmentUv = '#ifdef CAT_BODY\nvarying vec2 vPigmentUv;\n#endif\n';
-          shader.vertexShader = pigmentUv + vertexInputs + shader.vertexShader
+          const layeredCoat = 'uniform float uLayeredCoat;\n';
+          shader.vertexShader = layeredCoat + pigmentUv + vertexInputs + shader.vertexShader
             .replace('#include <uv_vertex>', `
               #include <uv_vertex>
               #ifdef CAT_BODY
@@ -1157,7 +1199,7 @@ export class FurShaderSystem {
               #ifdef CAT_BODY
                 vec3 toEye = normalize(-(modelViewMatrix * vec4(furPosition, 1.0)).xyz);
                 float facing = dot(normalize(normalMatrix * objectNormal), toEye);
-                furPosition += normalize(objectNormal) * (0.009 * (1.0 - smoothstep(0.0, 0.32, facing)));
+                furPosition += normalize(objectNormal) * (0.009 * (1.0 - uLayeredCoat) * (1.0 - smoothstep(0.0, 0.32, facing)));
               #endif
             `)
             .replace('#include <normal_vertex>', `
@@ -1174,7 +1216,7 @@ export class FurShaderSystem {
                 gl_Position = projectionMatrix * mvPosition;
               #endif
             `);
-          shader.fragmentShader = pigmentUv + furPattern + shader.fragmentShader
+          shader.fragmentShader = layeredCoat + pigmentUv + furPattern + shader.fragmentShader
             .replace('#include <color_fragment>', `
               #ifdef CAT_BODY
                 vec4 hair = texture2D(normalMap, vNormalMapUv * vec2(1.5, 0.88));
@@ -1196,7 +1238,8 @@ export class FurShaderSystem {
               #endif
               float facing = dot(normalize(vFurNormal), normalize(vViewPosition));
               float tipDepth = mix(0.15, 0.025, smoothstep(0.025, 0.60, tipsAtEdge));
-              diffuseColor.a = smoothstep(tipDepth - 0.12, tipDepth + 0.07, facing);
+              // Fins supply the transparent fringe in layered modes. Their roots need a solid coat.
+              diffuseColor.a = mix(smoothstep(tipDepth - 0.12, tipDepth + 0.07, facing), 1.0, uLayeredCoat);
               if (diffuseColor.a < 0.005) discard;
               float darkCoat = 1.0 - smoothstep(0.025, 0.55, dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
               diffuseColor.rgb *= 1.0 + (hair.b - 0.24) * mix(0.22, 1.45, darkCoat);
