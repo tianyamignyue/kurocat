@@ -140,10 +140,11 @@ function createCleanLimb(
     order?: number;
     capStart?: boolean;
     capEnd?: boolean;
+    withUVs?: boolean;
   },
 ): SimpleLimb3D {
   const order = opts.order ?? 0;
-  const fill = new TaperTube3D(opts.segments, opts.radial, opts.fill, order);
+  const fill = new TaperTube3D(opts.segments, opts.radial, opts.fill, order, opts.withUVs);
   parent.add(fill.mesh);
 
   const caps: THREE.Mesh[] = [];
@@ -2176,6 +2177,7 @@ export class KuroCatEngine3D {
       segments: 22,
       radial: 10,
       fill: this.furSystem.createMaterial('TAIL'),
+      withUVs: true,
       capGeoStart: this.capGeoStart,
       capGeoEnd: this.capGeoEnd,
       capStart: false,
@@ -2196,6 +2198,7 @@ export class KuroCatEngine3D {
         segments: 16,
         radial: 10,
         fill: this.furSystem.createMaterial('ARM', s),
+        withUVs: true,
         capGeoStart: this.capGeoStart,
         capGeoEnd: this.capGeoEnd,
         order: 18,
@@ -3286,6 +3289,7 @@ export class KuroCatEngine3D {
     this.stop();
     this.nameTag3d.dispose();
     this.desk.dispose();
+    this.furSystem.dispose(this.scene);
     this.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
@@ -3565,7 +3569,8 @@ export class KuroCatEngine3D {
     this.wakeRendering();
   }
 
-  public setRenderStyle(style: RenderStyle3D): void {
+  public setRenderStyle(style: RenderStyle3D, physicalFur = false): void {
+    if (this.furSystem.setPhysical(this.scene, physicalFur && style === '3d')) this.wakeRendering();
     if (this.renderStyle === style) return;
     if (this.film) this.cancelHandover();
     this.renderStyle = style;
