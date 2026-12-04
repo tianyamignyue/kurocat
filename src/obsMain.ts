@@ -12,7 +12,8 @@ import {
   type AgentCompanionEvent,
 } from './agentCompanion';
 import { applyPetInteraction, type PetInteractionEvent } from './petInteraction';
-import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
+import type { CatSkinConfig } from './catSkins';
+import { BUILTIN_WEB_CATS } from './builtinCats';
 import {
   buildNameTagConfigForCat,
   isNameTagMaterial,
@@ -232,7 +233,7 @@ const tauriInitPromise = new Promise<void>((resolve) => {
   resolveTauriInit = resolve;
 });
 
-let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
+let catList: CatSkinConfig[] = [...BUILTIN_WEB_CATS];
 let resolvedObsLocale: string | null = null;
 let currentSettings: ObsAppSettings = {
   scale: 1,
@@ -942,5 +943,5 @@ if (isLiveMode && isTauriRuntime) {
   void connectTauriLive();
 } else {
   resolveTauriInit();
-  connectStream();
+  if (params.get('preview') !== '1') connectStream();
 }

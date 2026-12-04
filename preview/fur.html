@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>奶牛猫 · 毛皮对比</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #e9edf0; color: #222c34; font-family: Inter, "Microsoft YaHei", sans-serif; }
+      main { padding: 16px; }
+      h1 { display: inline-block; margin: 0 16px 14px 0; font-size: 22px; }
+      label { cursor: pointer; }
+      .cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+      figure { margin: 0; overflow: hidden; border-radius: 12px; background: #f6f7f8; }
+      figcaption { padding: 12px 16px 0; font-size: 16px; font-weight: 600; }
+      .viewport { overflow: hidden; aspect-ratio: 1.2; }
+      iframe { display: block; width: 100%; aspect-ratio: 1.2; border: 0; }
+      #closeup:checked ~ .cats .viewport { aspect-ratio: 1.06; }
+      #closeup:checked ~ .cats iframe { width: 155%; margin-left: -27.5%; }
+      @media (max-width: 680px) { main { padding: 12px; } .cats { grid-template-columns: 1fr; } figure:last-child { grid-row: 1; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>奶牛猫毛皮对比</h1>
+      <input id="closeup" type="checkbox" checked>
+      <label for="closeup">毛皮近景</label>
+      <div class="cats">
+        <figure>
+          <figcaption>经典 3D</figcaption>
+          <div class="viewport"><iframe title="经典 3D 奶牛猫" src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=3d"></iframe></div>
+        </figure>
+        <figure>
+          <figcaption>PBR 短毛 · 人像布光</figcaption>
+          <div class="viewport"><iframe title="PBR 短毛奶牛猫" src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=pbr"></iframe></div>
+        </figure>
+      </div>
+    </main>
+  </body>
+</html>
