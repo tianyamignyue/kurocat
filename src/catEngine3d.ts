@@ -165,22 +165,6 @@ function createCleanLimb(
   };
 }
 
-function withTowardEye(mat: THREE.Material, lift: number): THREE.Material {
-  mat.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader.replace(
-      '#include <project_vertex>',
-      `vec4 mvPosition = vec4(transformed, 1.0);
-      #ifdef USE_INSTANCING
-        mvPosition = instanceMatrix * mvPosition;
-      #endif
-      mvPosition = modelViewMatrix * mvPosition;
-      mvPosition.xyz -= normalize(mvPosition.xyz) * ${lift.toFixed(4)};
-      gl_Position = projectionMatrix * mvPosition;`,
-    );
-  };
-  return mat;
-}
-
 const spriteTexCache = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
 const MAX_POPUP_TEX_CACHE = 20;
 let popupProbeCtx: CanvasRenderingContext2D | null = null;
@@ -1903,12 +1887,8 @@ export class KuroCatEngine3D {
 
     // 3) Optional 3D Collar + Swinging Gold Bell (off by default to stay 100% pure original KuroCat!)
     this.collarR = this.radiusAtY(this.collarY);
-    const COLLAR_LIFT = 0.055;
-    this.collarMat = withTowardEye(
-      new THREE.MeshBasicMaterial({ color: '#d9483b' }),
-      COLLAR_LIFT,
-    ) as THREE.MeshBasicMaterial;
-    const bellMat = withTowardEye(new THREE.MeshBasicMaterial({ color: '#edb938' }), COLLAR_LIFT);
+    this.collarMat = new THREE.MeshBasicMaterial({ color: '#d9483b' });
+    const bellMat = new THREE.MeshBasicMaterial({ color: '#edb938' });
     const band = createCleanLimb(this.collarGroup, {
       segments: 38,
       radial: 8,
@@ -1931,8 +1911,7 @@ export class KuroCatEngine3D {
     {
       const RB = 0.068;
       const ball = new THREE.Mesh(new THREE.SphereGeometry(RB, 20, 14), bellMat);
-      const makeDecal = (color: string) =>
-        withTowardEye(new THREE.MeshBasicMaterial({ color, depthTest: false }), COLLAR_LIFT + 0.01);
+      const makeDecal = (color: string) => new THREE.MeshBasicMaterial({ color });
       const slit = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.012), makeDecal('#1d1d1b'));
       slit.position.set(0, -0.020, Math.sqrt(RB * RB - 0.02 * 0.02) + 0.002);
       slit.rotation.x = -0.33;
@@ -1941,7 +1920,7 @@ export class KuroCatEngine3D {
       glint.rotation.set(-0.35, -0.35, 0);
       const loop = new THREE.Mesh(
         new THREE.TorusGeometry(0.019, 0.006, 8, 16),
-        withTowardEye(new THREE.MeshBasicMaterial({ color: '#1d1d1b' }), COLLAR_LIFT),
+        new THREE.MeshBasicMaterial({ color: '#1d1d1b' }),
       );
       loop.position.y = RB + 0.009;
       const hang = new THREE.Group();
@@ -3093,7 +3072,10 @@ export class KuroCatEngine3D {
     this.headMount.rotation.set(this.headRot.pitch, this.headRot.yaw, this.headRot.roll, 'YXZ');
 
     if (!this.collarGroup.visible) return;
-    const y = this.collarY - 0.18 * clamp(this.headRot.pitch + 0.06, 0, 0.45);
+    // Leave room under the chin as the muzzle pitches forward and the neck compresses.
+    const pitch = clamp(this.headRot.pitch + 0.06, 0, 0.45);
+    const chinDrop = this.collarR * Z_SCALE * Math.sin(pitch);
+    const y = this.collarY - chinDrop - Math.max(0, this.bend.squash) * (HEAD_CY - this.collarY);
     const s = this.radiusAtY(y) / Math.max(0.05, this.collarR);
     this.collarGroup.scale.set(s, 1, s);
     const w = this.spineWeight(y);
