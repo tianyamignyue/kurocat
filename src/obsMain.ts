@@ -25,6 +25,7 @@ import {
 import { isKeyboardLayoutId, normalizeKeyboardLayout, type KeyboardLayoutId } from './keyboardLayout';
 import { onLocaleLoaded, setActiveLocale } from './i18n';
 import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
+import type { FurDetailMode } from './furVolume3d';
 import type { GamepadInputState } from './keyboard3d';
 import {
   DEFAULT_OBS_EYE_ANCHOR,
@@ -162,6 +163,30 @@ catAudio.setTypingSoundEnabled(false);
 
 // Optional query overrides for streamers (e.g. /obs?mode=3d&collar=red&scale=1.15&bubbles=0&breed=ragdoll&layout=108&orient=viewer&bg=blue&anchor=bottom-left)
 const params = new URLSearchParams(window.location.search);
+const furComparison = params.get('preview') === '1' && params.get('detail') === 'compare';
+let previewDetail: FurDetailMode | 'classic' = 'shells';
+let previewAzimuth = 0;
+let previewPaused = false;
+if (furComparison) {
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'fur-comparison') return;
+    const { detail, paused, azimuth } = event.data;
+    if (detail !== 'base' && detail !== 'fins' && detail !== 'shells' && detail !== 'classic') return;
+    previewDetail = detail;
+    if (!engine3d) return;
+    engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail);
+    if (!paused && (azimuth === 0 || azimuth === 35 || azimuth === -35) && azimuth !== previewAzimuth) {
+      engine3d.addOrbitDelta(azimuth - previewAzimuth, 0);
+      previewAzimuth = azimuth;
+    }
+    if (paused !== previewPaused) {
+      previewPaused = paused;
+      if (paused) engine3d.stop();
+      else engine3d.start();
+    }
+    engine3d.renderSnapshot();
+  });
+}
 const isLiveMode = params.get('live') === '1' || params.get('live') === 'true';
 const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 const overrideEyeAnchor: ObsEyeAnchor | null =
@@ -436,7 +461,8 @@ function syncObs3D(
 
   if (engine3d) {
     engine3d.showKeyBubbles = showBubbles;
-    engine3d.setRenderStyle('3d', mode === 'pbr');
+    engine3d.setRenderStyle('3d', mode === 'pbr' && !(furComparison && previewDetail === 'classic'),
+      furComparison && previewDetail !== 'classic' ? previewDetail : 'base');
     if (activeCat && !engine3d.isHandoverActive()) engine3d.setCatSkin(activeCat);
     engine3d.setCollar(activeCat?.id === 'dafeiyu' ? 'none' : collar);
     engine3d.setNameTag(nameTagCfg);
@@ -461,6 +487,7 @@ function syncObs3D(
       engine3d.resize();
       engine3d.start();
       active3d = true;
+      if (furComparison) parent.postMessage({ type: 'fur-comparison-ready' }, location.origin);
     }
     return;
   }
@@ -470,7 +497,10 @@ function syncObs3D(
       .then(({ KuroCatEngine3D }) => {
         engine3d = new KuroCatEngine3D(canvas3d, { embedded: false });
         engine3d.setChromaKeyBg(getActiveChromaHex());
-        window.addEventListener('resize', () => engine3d?.resize());
+        window.addEventListener('resize', () => {
+          engine3d?.resize();
+          if (previewPaused) engine3d?.renderSnapshot();
+        });
         applyState();
       })
       .catch(() => {

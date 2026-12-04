@@ -7,34 +7,54 @@
     <style>
       * { box-sizing: border-box; }
       body { margin: 0; background: #e9edf0; color: #222c34; font-family: Inter, "Microsoft YaHei", sans-serif; }
-      main { padding: 16px; }
-      h1 { display: inline-block; margin: 0 16px 14px 0; font-size: 22px; }
-      label { cursor: pointer; }
-      .cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-      figure { margin: 0; overflow: hidden; border-radius: 12px; background: #f6f7f8; }
-      figcaption { padding: 12px 16px 0; font-size: 16px; font-weight: 600; }
-      .viewport { overflow: hidden; aspect-ratio: 1.2; }
-      iframe { display: block; width: 100%; aspect-ratio: 1.2; border: 0; }
-      #closeup:checked ~ .cats .viewport { aspect-ratio: 1.06; }
-      #closeup:checked ~ .cats iframe { width: 155%; margin-left: -27.5%; }
-      @media (max-width: 680px) { main { padding: 12px; } .cats { grid-template-columns: 1fr; } figure:last-child { grid-row: 1; } }
+      main { max-width: 1000px; margin: auto; padding: 14px; }
+      h1 { margin: 0 0 10px; font-size: 21px; }
+      nav { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; }
+      label, select { cursor: pointer; }
+      select { font: inherit; padding: 4px 8px; }
+      .viewport { display: grid; place-items: center; overflow: hidden; background: #f6f7f8;
+        height: min(79vh, 780px); border-radius: 12px; }
+      .viewport.dark { background: #242932; }
+      iframe { display: block; border: 0; width: 100%; height: 100%; }
+      .viewport.closeup iframe { width: 140%; height: 140%; align-self: start; }
     </style>
   </head>
   <body>
     <main>
       <h1>奶牛猫毛皮对比</h1>
-      <input id="closeup" type="checkbox" checked>
-      <label for="closeup">毛皮近景</label>
-      <div class="cats">
-        <figure>
-          <figcaption>经典 3D</figcaption>
-          <div class="viewport"><iframe title="经典 3D 奶牛猫" src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=3d"></iframe></div>
-        </figure>
-        <figure>
-          <figcaption>PBR 短毛 · 人像布光</figcaption>
-          <div class="viewport"><iframe title="PBR 短毛奶牛猫" src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=pbr"></iframe></div>
-        </figure>
-      </div>
+      <nav aria-label="毛皮对比选项">
+        <label>毛皮 <select id="detail">
+          <option value="classic">经典 3D</option>
+          <option value="base">PBR 底毛</option>
+          <option value="fins">底毛 + 轮廓毛</option>
+          <option value="shells" selected>轮廓毛 + 双层绒毛</option>
+        </select></label>
+        <label>视角 <select id="azimuth">
+          <option value="0">正面</option><option value="-35">左侧 35°</option><option value="35">右侧 35°</option>
+        </select></label>
+        <label><input id="closeup" type="checkbox" checked>近景</label>
+        <label><input id="paused" type="checkbox">定格对比</label>
+        <label><input id="dark" type="checkbox">深色背景</label>
+      </nav>
+      <div class="viewport closeup"><iframe title="奶牛猫毛皮实时预览"
+        src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=pbr&amp;scale=0.92&amp;detail=compare"></iframe></div>
     </main>
+    <script>
+      const frame = document.querySelector('iframe');
+      const viewport = frame.parentElement;
+      function update() {
+        viewport.classList.toggle('dark', document.querySelector('#dark').checked);
+        viewport.classList.toggle('closeup', document.querySelector('#closeup').checked);
+        const paused = document.querySelector('#paused').checked;
+        const angle = document.querySelector('#azimuth');
+        angle.disabled = paused;
+        frame.contentWindow.postMessage({ type: 'fur-comparison',
+          detail: document.querySelector('#detail').value, azimuth: Number(angle.value), paused }, location.origin);
+      }
+      document.querySelector('nav').addEventListener('change', update);
+      window.addEventListener('message', event => {
+        if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === 'fur-comparison-ready') update();
+      });
+    </script>
   </body>
 </html>
