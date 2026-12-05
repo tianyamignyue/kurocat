@@ -170,9 +170,13 @@ let previewPaused = false;
 if (furComparison) {
   window.addEventListener('message', (event) => {
     if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'fur-comparison') return;
-    const { detail, paused, azimuth } = event.data;
+    const { breed, detail, paused, azimuth } = event.data;
     if (detail !== 'base' && detail !== 'fins' && detail !== 'shells' && detail !== 'classic') return;
     previewDetail = detail;
+    if (breed !== overrideBreed && catList.some(cat => cat.id === breed && wantsObs3D(cat, 'pbr'))) {
+      overrideBreed = breed;
+      applyState();
+    }
     if (!engine3d) return;
     engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail);
     if (!paused && (azimuth === 0 || azimuth === 35 || azimuth === -35) && azimuth !== previewAzimuth) {
@@ -194,7 +198,7 @@ const overrideEyeAnchor: ObsEyeAnchor | null =
   parseObsEyeAnchor(params.get('pos')) ??
   parseObsEyeAnchor(params.get('eyeAnchor'));
 const overrideBg = parseChromaColor(params.get('bg'));
-const overrideBreed = params.get('breed')?.trim() || null;
+let overrideBreed = params.get('breed')?.trim() || null;
 const overrideModeRaw = params.get('mode')?.trim().toLowerCase() || null;
 const overrideMode: ObsRenderMode | null =
   overrideModeRaw === '3d' || overrideModeRaw === '3d-flat'
@@ -487,7 +491,10 @@ function syncObs3D(
       engine3d.resize();
       engine3d.start();
       active3d = true;
-      if (furComparison) parent.postMessage({ type: 'fur-comparison-ready' }, location.origin);
+      if (furComparison) {
+        const breeds = catList.filter(cat => wantsObs3D(cat, 'pbr')).map(({ id, name }) => ({ id, name }));
+        parent.postMessage({ type: 'fur-comparison-ready', breeds }, location.origin);
+      }
     }
     return;
   }
@@ -568,7 +575,7 @@ function applyState(): void {
   const prevObsId = appliedObsCatId;
   const prevObsSkin = appliedObsCatSkin;
   const obsBreedChanged = prevObsId !== null && prevObsId !== nextObsId;
-  const allowObsHandover = currentSettings.laoWuHandover !== false && !privacyActive;
+  const allowObsHandover = !furComparison && currentSettings.laoWuHandover !== false && !privacyActive;
 
   engine.setCatAppearance(nextObsId, activeCat);
   if (!allowObsHandover || mode === '2d' || nextObsId === 'dafeiyu' || webglBlocked) {

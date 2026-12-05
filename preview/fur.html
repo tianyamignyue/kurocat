@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>奶牛猫 · 毛皮对比</title>
+    <title>猫咪毛皮对比</title>
     <style>
       * { box-sizing: border-box; }
       body { margin: 0; background: #e9edf0; color: #222c34; font-family: Inter, "Microsoft YaHei", sans-serif; }
@@ -21,8 +21,9 @@
   </head>
   <body>
     <main>
-      <h1>奶牛猫毛皮对比</h1>
+      <h1>猫咪毛皮对比</h1>
       <nav aria-label="毛皮对比选项">
+        <label>花色 <select id="breed" disabled><option value="tuxedo">奶牛猫</option></select></label>
         <label>毛皮 <select id="detail">
           <option value="classic">经典 3D</option>
           <option value="base">PBR 底毛</option>
@@ -36,12 +37,13 @@
         <label><input id="paused" type="checkbox">定格对比</label>
         <label><input id="dark" type="checkbox">深色背景</label>
       </nav>
-      <div class="viewport closeup"><iframe title="奶牛猫毛皮实时预览"
+      <div class="viewport closeup"><iframe title="猫咪毛皮实时预览"
         src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=pbr&amp;scale=0.92&amp;detail=compare"></iframe></div>
     </main>
     <script>
       const frame = document.querySelector('iframe');
       const viewport = frame.parentElement;
+      const breed = document.querySelector('#breed');
       function update() {
         viewport.classList.toggle('dark', document.querySelector('#dark').checked);
         viewport.classList.toggle('closeup', document.querySelector('#closeup').checked);
@@ -49,11 +51,16 @@
         const angle = document.querySelector('#azimuth');
         angle.disabled = paused;
         frame.contentWindow.postMessage({ type: 'fur-comparison',
-          detail: document.querySelector('#detail').value, azimuth: Number(angle.value), paused }, location.origin);
+          breed: breed.value, detail: document.querySelector('#detail').value, azimuth: Number(angle.value), paused }, location.origin);
       }
       document.querySelector('nav').addEventListener('change', update);
       window.addEventListener('message', event => {
-        if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === 'fur-comparison-ready') update();
+        if (event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.type !== 'fur-comparison-ready') return;
+        const selected = breed.value;
+        breed.replaceChildren(...event.data.breeds.map(cat => new Option(cat.name, cat.id)));
+        breed.value = selected;
+        breed.disabled = false;
+        update();
       });
     </script>
   </body>
