@@ -298,7 +298,7 @@ pub fn default_render_mode() -> String {
 pub fn normalize_render_mode(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "2d" => "2d".to_string(),
-        "pbr" => "pbr".to_string(),
+        "pbr" | "fur" => "fur".to_string(),
         _ => "3d".to_string(),
     }
 }
@@ -1070,8 +1070,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pbr_render_mode_preserves_classic_defaults() {
-        assert_eq!(normalize_render_mode(" PBR "), "pbr");
+    fn fur_render_modes_preserve_classic_defaults() {
+        assert_eq!(normalize_render_mode(" PBR "), "fur");
+        assert_eq!(normalize_render_mode(" Fur "), "fur");
         assert_eq!(normalize_render_mode("2d"), "2d");
         assert_eq!(normalize_render_mode("3d-flat"), "3d");
         assert_eq!(AppSettings::default().render_mode, "3d");

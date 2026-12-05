@@ -36,7 +36,8 @@ import {
   type ObsEyeAnchor,
 } from './obsEyeAnchor';
 
-type ObsRenderMode = '2d' | '3d' | 'pbr';
+import { apply3DRenderMode, parseRenderMode, type RenderMode } from './renderMode';
+
 type ObsHeadphoneMode = 'auto' | 'on' | 'off';
 type LiveChromaColor = 'blue' | 'green' | 'magenta';
 
@@ -66,7 +67,7 @@ interface ObsAppSettings {
   keyboardOrientation?: KeyboardOrientation;
   tailKeyMode?: TailKeyMode;
   tailKeyIds?: string[];
-  renderMode?: ObsRenderMode;
+  renderMode?: RenderMode;
   collarColor?: CollarColorId;
   catNameTags?: CatNameTagMap;
   headphoneMode?: ObsHeadphoneMode;
@@ -173,7 +174,7 @@ if (furComparison) {
     const { breed, detail, paused, azimuth } = event.data;
     if (detail !== 'base' && detail !== 'fins' && detail !== 'shells' && detail !== 'classic') return;
     previewDetail = detail;
-    if (breed !== overrideBreed && catList.some(cat => cat.id === breed && wantsObs3D(cat, 'pbr'))) {
+    if (breed !== overrideBreed && catList.some(cat => cat.id === breed && wantsObs3D(cat, 'fur'))) {
       overrideBreed = breed;
       applyState();
     }
@@ -200,12 +201,7 @@ const overrideEyeAnchor: ObsEyeAnchor | null =
 const overrideBg = parseChromaColor(params.get('bg'));
 let overrideBreed = params.get('breed')?.trim() || null;
 const overrideModeRaw = params.get('mode')?.trim().toLowerCase() || null;
-const overrideMode: ObsRenderMode | null =
-  overrideModeRaw === '3d' || overrideModeRaw === '3d-flat'
-    ? '3d'
-    : overrideModeRaw === '2d' || overrideModeRaw === 'pbr'
-      ? overrideModeRaw
-      : null;
+const overrideMode = parseRenderMode(overrideModeRaw);
 const overrideCollarRaw = params.get('collar')?.trim().toLowerCase() || null;
 const overrideCollar: CollarColorId | null =
   overrideCollarRaw === 'none' ||
@@ -433,7 +429,7 @@ function computeObsGamepadOn(activeCat: CatSkinConfig | undefined): boolean {
   return gamepadActive;
 }
 
-function wantsObs3D(activeCat: CatSkinConfig | undefined, mode: ObsRenderMode): boolean {
+function wantsObs3D(activeCat: CatSkinConfig | undefined, mode: RenderMode): boolean {
   return mode !== '2d' &&
     !webglBlocked &&
     activeCat?.id !== 'dafeiyu';
@@ -441,7 +437,7 @@ function wantsObs3D(activeCat: CatSkinConfig | undefined, mode: ObsRenderMode): 
 
 function syncObs3D(
   activeCat: CatSkinConfig | undefined,
-  mode: ObsRenderMode,
+  mode: RenderMode,
   collar: CollarColorId,
   nameTagCfg: CatNameTagConfig,
   layout: KeyboardLayoutId,
@@ -465,8 +461,11 @@ function syncObs3D(
 
   if (engine3d) {
     engine3d.showKeyBubbles = showBubbles;
-    engine3d.setRenderStyle('3d', mode === 'pbr' && !(furComparison && previewDetail === 'classic'),
-      furComparison && previewDetail !== 'classic' ? previewDetail : 'base');
+    if (furComparison) {
+      engine3d.setRenderStyle('3d', previewDetail !== 'classic', previewDetail === 'classic' ? 'base' : previewDetail);
+    } else {
+      apply3DRenderMode(engine3d, mode);
+    }
     if (activeCat && !engine3d.isHandoverActive()) engine3d.setCatSkin(activeCat);
     engine3d.setCollar(activeCat?.id === 'dafeiyu' ? 'none' : collar);
     engine3d.setNameTag(nameTagCfg);
@@ -492,7 +491,7 @@ function syncObs3D(
       engine3d.start();
       active3d = true;
       if (furComparison) {
-        const breeds = catList.filter(cat => wantsObs3D(cat, 'pbr')).map(({ id, name }) => ({ id, name }));
+        const breeds = catList.filter(cat => wantsObs3D(cat, 'fur')).map(({ id, name }) => ({ id, name }));
         parent.postMessage({ type: 'fur-comparison-ready', breeds }, location.origin);
       }
     }
@@ -538,8 +537,7 @@ function applyState(): void {
     : [...DEFAULT_TAIL_KEY_IDS];
   const showBubbles =
     overrideBubbles !== null ? overrideBubbles : currentSettings.showKeyBubbles !== false;
-  const mode: ObsRenderMode =
-    overrideMode || currentSettings.renderMode || '3d';
+  const mode = overrideMode ?? parseRenderMode(currentSettings.renderMode) ?? '3d';
   const collar: CollarColorId =
     overrideCollar ||
     (currentSettings.collarColor === 'red' ||
