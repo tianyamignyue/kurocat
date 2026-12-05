@@ -327,9 +327,11 @@ export class FurDetail {
           #endif
           if (alpha < 0.012) discard;
           vec3 light = vec3(0.0);
+          #if NUM_DIR_LIGHTS > 0
           for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
             light += directionalLights[i].color * max(dot(n, directionalLights[i].direction), 0.0);
           }
+          #endif
           vec3 root = vRest;
           #if defined(CAT_BODY) && !defined(FUR_FIN)
             root += (texture2D(uBaseFibers, vPigmentUv).a - 0.5) * vec3(0.024, 0.020, 0.0);
