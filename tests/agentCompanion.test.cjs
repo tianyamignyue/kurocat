@@ -71,6 +71,7 @@ function harness(is3d = false, autoTypingEnabled = true, isTypingBlocked) {
     exports: {}, require: module => module === './pointingAction'
       ? { POINT_DURATION_MS: 1100, triggerSweep: target => target.triggerPointAt() }
       : module === './agentCompanionLabel' ? labels.exports
+      : module.startsWith('./assets/agents/') ? { default: module }
       : ({ catAudio: { playAgentNotice: kind => sounds.push(kind) } }),
     Math: Object.assign(Object.create(Math), { random: () => 0 }),
     performance: { now: () => now },
@@ -301,6 +302,23 @@ test('session rows retain their DOM identity and order across updates and indepe
   h.advance(5000);
   assert.deepEqual(h.bubble.children, [second]);
   assert.equal(second.dataset.tone, 'waiting');
+});
+
+test('Codex keeps its icon beside the project title as the operation changes', () => {
+  const h = harness();
+  const session = { sessionId: 'thread-a', sessionName: 'kurocat · 前爪姿势' };
+  h.send('Codex', 'working', { ...session, text: '正在修改 catEngine3d.ts' });
+  h.advance(3300);
+  const main = h.bubble.children[0].firstElementChild;
+  const [icon, name, , detail] = main.children;
+  assert.equal(icon['aria-label'], 'Codex');
+  assert.ok(icon.classList.contains('agent-source-app-icon'));
+  assert.equal(name.textContent, session.sessionName);
+  assert.equal(detail.textContent, '正在修改 catEngine3d.ts');
+  h.send('Codex', 'done', { ...session, text: '本轮已结束' });
+  h.advance(1700);
+  assert.equal(h.bubble.children[0].firstElementChild.children[0], icon);
+  assert.equal(detail.textContent, '本轮已结束');
 });
 
 test('children remain inside their session and retain position when the parent expires', () => {

@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[path = "codex_bubble.rs"]
+mod codex_bubble;
+
 const SERVER_NAME: &str = "betacat";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_HTTP_HEADER_COUNT: usize = 64;
@@ -2149,7 +2152,10 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "hook_event_name": { "type": "string" },
                     "session_id": { "type": "string" },
+                    "cwd": { "type": "string" },
                     "tool_name": { "type": "string" },
+                    "tool_input": {},
+                    "tool_use_id": { "type": "string" },
                     "permission_mode": { "type": "string" },
                     "tool_response": {}
                 }
@@ -2539,7 +2545,8 @@ fn execute_tool(
             } else {
                 args
             };
-            if let Some(ev) = parse_hook_payload(payload, Some("Codex"), None, None) {
+            if let Some(mut ev) = parse_hook_payload(payload, Some("Codex"), None, None) {
+                codex_bubble::describe(&mut ev, hook, args);
                 on_agent_event(ev);
             }
             ok_text(json!({}))
@@ -3174,6 +3181,43 @@ mod tests {
         }
         let args = json!({"hook_event_name":"PermissionRequest","session_id":"test-thread","permission_mode":"dontAsk"});
         execute_tool("codex_lifecycle", &args, &|| {}, &|_| panic!("unexpected waiting notification"));
+    }
+
+    #[test]
+    fn codex_bubble_describes_the_operation_and_preserves_source_and_status() {
+        let hooks: Value = serde_json::from_str(include_str!("codex_hooks.json")).unwrap();
+        let dispatch = |hook: &str, tool: &str, input: Value, reply: Value| {
+            let fields = &hooks[hook][0]["hooks"][0]["input"];
+            let raw = json!({"hook_event_name":hook,"session_id":"bubble-test","tool_use_id":"call-a",
+                "cwd":"C:/repo/kurocat","tool_name":tool,"tool_input":input,"tool_response":reply});
+            let mut args = json!({});
+            for (key, binding) in fields.as_object().unwrap() {
+                assert_eq!(binding, &format!("${{{key}}}"));
+                args[key] = raw[key].clone();
+            }
+            let event = std::cell::RefCell::new(None);
+            execute_tool("codex_lifecycle", &args, &|| {}, &|ev| { event.replace(Some(ev)); });
+            let ev = event.into_inner().unwrap();
+            assert_eq!(ev.source.as_deref(), Some("Codex"));
+            assert_eq!(ev.identity.session_name.as_deref(), Some("kurocat"));
+            (ev.status.unwrap(), ev.text.unwrap())
+        };
+        let build = json!({"command":"npm run build"});
+        assert_eq!(dispatch("PreToolUse", "Bash", build.clone(), Value::Null).1, "正在构建前端");
+        let (_, text) = dispatch("PostToolUse", "Bash", build.clone(), json!("stdout: exit_code=0"));
+        assert!(text.starts_with("构建前端 · 已返回 · ") && text.ends_with(" 秒"));
+        assert_eq!(dispatch("PostToolUse", "Bash", build.clone(), json!({"exit_code":0,"wall_time_seconds":4.2})).1,
+            "构建前端 · 成功 · 4.2 秒");
+        assert_eq!(dispatch("PostToolUse", "Bash", build, json!({"exit_code":1})),
+            ("error".into(), "构建前端 · 失败（退出码 1）".into()));
+        assert_eq!(dispatch("PreToolUse", "apply_patch", json!({"command":"*** Update File: src/catEngine3d.ts\n@@\n+private content"}), Value::Null).1,
+            "正在修改 catEngine3d.ts");
+        assert_eq!(dispatch("PreToolUse", "Bash", json!({"command":"rg private-term src"}), Value::Null).1, "正在搜索代码");
+        assert_eq!(dispatch("PermissionRequest", "Bash", json!({"command":"git push origin develop"}), Value::Null).1,
+            "等你批准：推送 Git 提交");
+        assert_eq!(dispatch("PreToolUse", "request_user_input", json!({"questions":[{"header":"渲染模式"}]}), Value::Null).1,
+            "等你回答「渲染模式」");
+        assert_eq!(dispatch("Stop", "", Value::Null, Value::Null), ("done".into(), "本轮已结束".into()));
     }
 
     #[test]
