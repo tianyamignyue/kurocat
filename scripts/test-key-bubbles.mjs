@@ -64,6 +64,7 @@ test('2D input handler passes the event label to its bubble', async () => {
   const engine = Object.assign(Object.create(KuroCatEngine.prototype), {
     keyboardLayout: '65',
     catBreed: 'dafeiyu',
+    pointing: { cancelForInput: noop },
     showKeyBubbles: true,
     wakeCat: noop,
     keyAnims: new Map(),
@@ -85,15 +86,20 @@ test('2D input handler passes the event label to its bubble', async () => {
 test('3D paw and custom-tail input handlers use the same event label', async () => {
   const { KuroCatEngine3D } = await vite.ssrLoadModule('/src/catEngine3d.ts');
   const noop = () => {};
-  for (const tailKeyMode of ['off', 'custom']) {
+  for (const [tailKeyMode, reachable] of [['off', true], ['custom', true], ['custom', false]]) {
     const bubbles = [];
+    const tailPresses = [];
     const cap = resolveKeyByVk(0x1b, '65');
     const paw = { from: { copy: noop }, pos: { distanceTo: () => 0 }, side: 'L' };
     const engine = Object.assign(Object.create(KuroCatEngine3D.prototype), {
       elapsed: 0,
       strokes: [],
       tailKeyMode,
+      tailKeyIk: { canReach: () => reachable },
+      tailCurve: { points: [{}] },
+      tmpV2: { copy: () => ({ y: 0 }) },
       tailKeyIdSet: new Set(['esc']),
+      pointing: { cancelForInput: noop },
       showKeyBubbles: true,
       desk: {
         resolveKey: (vk) => ({ spec: resolveKeyByVk(vk, '65'), x: 0 }),
@@ -108,11 +114,12 @@ test('3D paw and custom-tail input handlers use the same event label', async () 
       sPitch: { kick: noop },
       nameTag3d: { onTypingImpulse: noop },
       spawnKeyPopup: (id, label) => bubbles.push([id, label]),
-      triggerTailKey: (id, label) => bubbles.push([id, label]),
+      triggerTailKey: (id, label) => { tailPresses.push(id); bubbles.push([id, label]); },
     });
     engine.onKeyDown(0xc0);
     engine.onKeyDown(0x1b);
     engine.onKeyDown(cap.vkCodes[0], false, true);
     assert.deepEqual(bubbles, [['esc', '`'], ['esc', 'Esc'], ['esc', 'Esc']], tailKeyMode);
+    assert.equal(tailPresses.length, tailKeyMode === 'custom' && reachable ? 3 : 0);
   }
 });

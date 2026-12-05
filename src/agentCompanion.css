@@ -1,0 +1,125 @@
+/* Session status stays click-through in desktop and OBS views. */
+.agent-bubble-stack {
+  position: fixed;
+  top: auto;
+  bottom: var(--agent-bubble-bottom, 84%);
+  left: calc(var(--bubble-pad-left, 0px) + (100vw - var(--bubble-pad-left, 0px) - var(--bubble-pad-right, 0px)) / 2);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 20px;
+  pointer-events: none;
+  z-index: 45;
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.agent-bubble-stack.hidden {
+  display: none;
+}
+
+.agent-session {
+  max-width: 100%;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: rgba(20, 22, 28, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f2f4f8;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+}
+
+.agent-session-name,
+.agent-session-detail,
+.agent-session-children {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-session-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.agent-source-icon {
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  line-height: 15px;
+}
+
+.agent-source-app-icon {
+  background: var(--agent-icon) center / contain no-repeat;
+}
+
+.agent-source-logo {
+  background: currentColor;
+  mask: var(--agent-icon) center / contain no-repeat;
+  -webkit-mask: var(--agent-icon) center / contain no-repeat;
+}
+
+.agent-session-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.agent-session-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.agent-session-children {
+  margin-top: 2px;
+  padding-left: 19px;
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+.agent-session-children:empty {
+  display: none;
+}
+
+.agent-session[data-tone='working'] {
+  border-color: rgba(200, 245, 56, 0.65);
+  color: #e9ff9b;
+}
+
+.agent-session[data-tone='thinking'] {
+  border-color: rgba(114, 196, 255, 0.65);
+  color: #cdeaff;
+}
+
+.agent-session[data-tone='waiting'] {
+  border-color: rgba(255, 191, 71, 0.78);
+  color: #ffe09e;
+}
+
+.agent-session[data-tone='done'] {
+  border-color: rgba(110, 231, 154, 0.78);
+  color: #c7ffd9;
+}
+
+.agent-session[data-tone='error'] {
+  border-color: rgba(255, 102, 102, 0.8);
+  color: #ffc5c5;
+}
+
+/* Pointing is a short notice, independent of the status colour and entry animation. */
+.agent-session.agent-session-pointing {
+  animation: agentPointNotice 1.1s ease-out;
+}
+
+@keyframes agentPointNotice {
+  0%, 100% { filter: brightness(1); }
+  30%, 65% { filter: brightness(1.35); box-shadow: 0 0 9px currentColor; }
+}

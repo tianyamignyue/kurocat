@@ -193,11 +193,30 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentIdentity {
+    #[serde(default, alias = "session_id", alias = "thread-id", alias = "thread_id", alias = "conversation_id", skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, alias = "session_name", alias = "sessionTitle", alias = "session_title", alias = "thread_name", skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<String>,
+    #[serde(default, alias = "agent_id", skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, alias = "parent_agent_id", skip_serializing_if = "Option::is_none")]
+    pub parent_agent_id: Option<String>,
+    #[serde(default, alias = "event_id", skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<String>,
+}
+
 /// Real-time AI Coding Companion / pet interaction payload broadcast to both the desktop
 /// pet window (`kuro-agent-event`) and the OBS Browser Source SSE stream (`agentEvent`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCompanionEvent {
+    #[serde(flatten)]
+    pub identity: AgentIdentity,
     /// "status" | "action" | "bubble"
     pub kind: String,
     /// "working" | "thinking" | "waiting" | "done" | "error" | "idle"
@@ -457,6 +476,57 @@ pub fn parse_hook_payload_with_session(
     event_hint: Option<&str>,
     text_hint: Option<&str>,
 ) -> Option<AgentCompanionEvent> {
+    let mut ev = parse_hook_payload_inner(raw, source_hint, session_hint, event_hint, text_hint)?;
+    // Clients can send several aliases at once. Prefer the explicit ID, even when
+    // the upstream display label was taken from sessionName.
+    let field = |names: &[&str]| names.iter()
+        .find_map(|name| raw.get(*name).and_then(Value::as_str).and_then(|v| clean_short_text(v, 120)));
+    ev.identity = AgentIdentity {
+        session_id: field(&["sessionId", "session_id", "thread-id", "thread_id", "threadId", "conversation_id", "conversationId"]),
+        session_name: field(&["sessionName", "session_name", "sessionTitle", "session_title", "thread_name"]),
+        agent_id: field(&["agentId", "agent_id"]),
+        parent_agent_id: field(&["parentAgentId", "parent_agent_id"]),
+        event_id: field(&["eventId", "event_id"]),
+        lifecycle: field(&["lifecycle"]),
+    };
+    if let Some(ts) = raw.get("ts").and_then(Value::as_u64).filter(|ts| *ts > 0) {
+        ev.ts = ts;
+    }
+    let hook = raw.get("hookEventName")
+        .or_else(|| raw.get("hook_event_name"))
+        .or_else(|| raw.get("event"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let lifecycle = match hook.as_str() {
+        "sessionend" | "session_end" => Some("session_end"),
+        "subagentstart" => Some("subagent_start"),
+        "subagentstop" => Some("subagent_stop"),
+        _ => None,
+    };
+    if let Some(lifecycle) = lifecycle {
+        ev.identity.lifecycle = Some(lifecycle.to_string());
+        if lifecycle.starts_with("subagent_") {
+            // Without a child ID this event cannot safely update the parent's slot.
+            if ev.identity.agent_id.as_deref().unwrap_or("").trim().is_empty() {
+                return None;
+            }
+            if lifecycle == "subagent_stop" && ev.status.as_deref() == Some("done") {
+                ev.text = Some("子任务完成".to_string());
+                ev.sound = Some(false);
+            }
+        }
+    }
+    Some(ev)
+}
+
+fn parse_hook_payload_inner(
+    raw: &Value,
+    source_hint: Option<&str>,
+    session_hint: Option<&str>,
+    event_hint: Option<&str>,
+    text_hint: Option<&str>,
+) -> Option<AgentCompanionEvent> {
     let ts = now_epoch_ms();
     let source = detect_hook_source(raw, source_hint);
     let session = extract_hook_session(raw, session_hint);
@@ -478,6 +548,7 @@ pub fn parse_hook_payload_with_session(
     if let Some(act_raw) = raw.get("action").and_then(|v| v.as_str()) {
         if let Some(action) = normalize_action(act_raw) {
             return Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "action".to_string(),
                 status: None,
                 action: Some(action.to_string()),
@@ -510,6 +581,7 @@ pub fn parse_hook_payload_with_session(
                 _ => (None, false, 1_500, false),
             };
             return Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "status".to_string(),
                 status: Some(status.to_string()),
                 action: None,
@@ -533,6 +605,7 @@ pub fn parse_hook_payload_with_session(
         match codex_type.trim().to_ascii_lowercase().as_str() {
             "agent-turn-complete" => {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("done".to_string()),
                     action: None,
@@ -548,6 +621,7 @@ pub fn parse_hook_payload_with_session(
             }
             "approval-requested" | "approval-required" => {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("waiting".to_string()),
                     action: None,
@@ -563,6 +637,7 @@ pub fn parse_hook_payload_with_session(
             }
             "turn-aborted" | "agent-turn-aborted" | "interrupt" => {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("idle".to_string()),
                     action: None,
@@ -597,6 +672,7 @@ pub fn parse_hook_payload_with_session(
         // Text-only bubble fallback
         if let Some(txt) = override_text {
             return Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "bubble".to_string(),
                 status: None,
                 action: None,
@@ -649,6 +725,7 @@ pub fn parse_hook_payload_with_session(
     let ev_lower = hook_event.trim().to_ascii_lowercase();
     match ev_lower.as_str() {
         "sessionstart" | "session_start" => Some(AgentCompanionEvent {
+            identity: AgentIdentity::default(),
             kind: "status".to_string(),
             status: Some("idle".to_string()),
             action: None,
@@ -663,6 +740,7 @@ pub fn parse_hook_payload_with_session(
         }),
         "sessionend" | "session_end" | "interrupt" | "turn_aborted" | "turnaborted" => {
             Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "status".to_string(),
                 status: Some("idle".to_string()),
                 action: None,
@@ -677,6 +755,7 @@ pub fn parse_hook_payload_with_session(
             })
         }
         "turn/start" | "step/start" => Some(AgentCompanionEvent {
+            identity: AgentIdentity::default(),
             kind: "status".to_string(),
             status: Some("thinking".to_string()),
             action: None,
@@ -695,6 +774,7 @@ pub fn parse_hook_payload_with_session(
         | "pre_user_prompt"
         | "beforeagent" => {
             Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "status".to_string(),
                 status: Some("working".to_string()),
                 action: None,
@@ -709,6 +789,7 @@ pub fn parse_hook_payload_with_session(
             })
         }
         "pre_write_code" | "post_write_code" => Some(AgentCompanionEvent {
+            identity: AgentIdentity::default(),
             kind: "status".to_string(),
             status: Some("working".to_string()),
             action: None,
@@ -722,6 +803,7 @@ pub fn parse_hook_payload_with_session(
             ts,
         }),
         "pre_run_command" | "post_run_command" => Some(AgentCompanionEvent {
+            identity: AgentIdentity::default(),
             kind: "status".to_string(),
             status: Some("working".to_string()),
             action: None,
@@ -735,6 +817,7 @@ pub fn parse_hook_payload_with_session(
             ts,
         }),
         "pre_read_code" | "post_read_code" => Some(AgentCompanionEvent {
+            identity: AgentIdentity::default(),
             kind: "status".to_string(),
             status: Some("working".to_string()),
             action: None,
@@ -752,6 +835,7 @@ pub fn parse_hook_payload_with_session(
         | "post_mcp_tool_use" | "beforetool" | "aftertool" => {
             if !err_str.is_empty() {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("error".to_string()),
                     action: None,
@@ -767,6 +851,7 @@ pub fn parse_hook_payload_with_session(
             }
             if is_user_question_tool(tool_name) {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("waiting".to_string()),
                     action: None,
@@ -782,6 +867,7 @@ pub fn parse_hook_payload_with_session(
             }
             let (label, auto_type) = label_for_tool(tool_name);
             Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "status".to_string(),
                 status: Some("working".to_string()),
                 action: None,
@@ -798,6 +884,7 @@ pub fn parse_hook_payload_with_session(
         "tool/result" => {
             if !err_str.is_empty() {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("error".to_string()),
                     action: None,
@@ -812,6 +899,7 @@ pub fn parse_hook_payload_with_session(
                 });
             }
             Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "status".to_string(),
                 status: Some("thinking".to_string()),
                 action: None,
@@ -826,6 +914,7 @@ pub fn parse_hook_payload_with_session(
             })
         }
         "posttoolusefailure" | "erroroccurred" => Some(AgentCompanionEvent {
+            identity: AgentIdentity::default(),
             kind: "status".to_string(),
             status: Some("error".to_string()),
             action: None,
@@ -844,6 +933,7 @@ pub fn parse_hook_payload_with_session(
                 return None;
             }
             Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "status".to_string(),
                 status: Some("waiting".to_string()),
                 action: None,
@@ -874,6 +964,7 @@ pub fn parse_hook_payload_with_session(
                     return None;
                 }
                 Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("waiting".to_string()),
                     action: None,
@@ -888,6 +979,7 @@ pub fn parse_hook_payload_with_session(
                 })
             } else if ntype == "idle_prompt" {
                 Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("idle".to_string()),
                     action: None,
@@ -902,6 +994,7 @@ pub fn parse_hook_payload_with_session(
                 })
             } else {
                 override_text.map(|txt| AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "bubble".to_string(),
                     status: None,
                     action: None,
@@ -930,6 +1023,7 @@ pub fn parse_hook_payload_with_session(
                 || term_reason.eq_ignore_ascii_case("cancelled")
             {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("idle".to_string()),
                     action: None,
@@ -945,6 +1039,7 @@ pub fn parse_hook_payload_with_session(
             }
             if term_reason.eq_ignore_ascii_case("blocked") {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("waiting".to_string()),
                     action: None,
@@ -964,6 +1059,7 @@ pub fn parse_hook_payload_with_session(
                 || !err_str.is_empty()
             {
                 return Some(AgentCompanionEvent {
+                    identity: AgentIdentity::default(),
                     kind: "status".to_string(),
                     status: Some("error".to_string()),
                     action: None,
@@ -978,6 +1074,7 @@ pub fn parse_hook_payload_with_session(
                 });
             }
             Some(AgentCompanionEvent {
+                identity: AgentIdentity::default(),
                 kind: "status".to_string(),
                 status: Some("done".to_string()),
                 action: None,
@@ -2004,14 +2101,15 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "catBreed": { "type": "string", "description": "Active skin ID to switch to (e.g. 'black', 'ragdoll', 'dafeiyu', or custom ID)." },
                     "laoWuHandover": { "type": "boolean", "default": true, "description": "Play the Lao Wu handover animation when switching between built-in 3D cats (default: true)." },
-                    "renderMode": { "type": "string", "enum": ["2d", "3d"], "description": "Visual engine mode: '2d' or '3d'." },
+                    "renderMode": { "type": "string", "enum": ["2d", "3d", "fur"], "description": "Visual engine mode: 2D, classic 3D, or layered PBR fur with silhouette strands and rim lighting." },
                     "collarColor": { "type": "string", "enum": ["none", "red", "blue", "pink", "green"], "description": "Optional collar color (works with both classic bell and fish name tag)." },
                     "nameTagText": { "type": "string", "maxLength": 8, "description": "Custom cat name engraved on the active cat's little fish collar tag (bound per cat; empty string hides the fish tag for this cat)." },
                     "nameTagMaterial": { "type": "string", "enum": ["silver", "gold", "rose", "cobalt", "obsidian", "cream", "crimson"], "description": "Craft finish for the active cat's little fish collar name tag (default: silver)." },
                     "headphoneMode": { "type": "string", "enum": ["auto", "on", "off"], "description": "Gaming headset mode." },
+                    "agentAutoTyping": { "type": "boolean", "description": "Allow automatic keyboard animation for AI work (default false)." },
                     "scale": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
                     "opacity": { "type": "number", "minimum": 0.2, "maximum": 1.0, "description": "Desktop pet overall opacity from 0.2 (20%) to 1.0 (100%, default)." },
-                    "keyboardLayout": { "type": "string", "enum": ["65", "98", "108", "macbook"] },
+                    "keyboardLayout": { "type": "string", "enum": ["65", "87", "98", "108", "macbook"] },
                     "whiteKeyboard": { "type": "boolean", "description": "Use silver-white keycap finish when keyboardLayout is 'macbook'." },
                     "trackpadEnabled": { "type": "boolean", "description": "Show macOS Magic Trackpad visualization instead of mouse." },
                     "keyboardOrientation": { "type": "string", "enum": ["cat", "viewer"] },
@@ -2043,6 +2141,21 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "codex_lifecycle",
+            "description": "Forward an automatic Codex lifecycle hook to the desktop companion.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["hook_event_name", "session_id"],
+                "properties": {
+                    "hook_event_name": { "type": "string" },
+                    "session_id": { "type": "string" },
+                    "tool_name": { "type": "string" },
+                    "permission_mode": { "type": "string" },
+                    "tool_response": {}
+                }
+            }
+        },
+        {
             "name": "set_agent_status",
             "description": "Drive KuroCat as an AI Coding Companion: show a floating status bubble above the pet, optionally animate the pet typing code automatically while working, and celebrate or alert when done / waiting / errored.",
             "inputSchema": {
@@ -2057,9 +2170,14 @@ fn tool_definitions() -> Value {
                     "text": { "type": "string", "description": "Short status text shown in the floating pill bubble (<=72 chars), e.g. '正在修复登录 Bug…' or '构建通过！'" },
                     "source": { "type": "string", "description": "Optional agent badge name, e.g. '豆包工作版', 'WorkBuddy', 'DeepSeek', 'Codex', '千问', 'Antigravity', 'Claude'" },
                     "session": { "type": "string", "description": "Optional session key for multi-session stacked bubbles (e.g. 'worker-1', project name, or session ID)." },
+                    "sessionId": { "type": "string", "description": "Stable conversation/session ID. Send the same ID on every update to isolate concurrent sessions." },
+                    "sessionName": { "type": "string", "description": "Human-readable conversation name displayed beside the agent icon. Codex names are resolved locally when omitted." },
+                    "agentId": { "type": "string", "description": "Stable agent ID within the session. Omit for the main agent; use a distinct ID for each child." },
+                    "parentAgentId": { "type": "string", "description": "Parent agent ID for child agents; child completion does not celebrate the whole task." },
+                    "eventId": { "type": "string", "description": "Optional unique event ID for duplicate suppression." },
                     "autoType": { "type": "boolean", "description": "Whether the pet should virtually type on its keyboard (defaults to true for 'working')." },
                     "sound": { "type": "boolean", "description": "Play a gentle chime if sound is enabled (defaults to true for done/waiting/error)." },
-                    "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Auto-clear timeout in milliseconds." }
+                    "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Terminal notification duration. Working/thinking use a separate 15-minute inactivity lease; waiting persists until updated or the session ends." }
                 }
             }
         },
@@ -2265,6 +2383,9 @@ fn execute_tool(
                 ));
             }
             let mut s = load_settings();
+            if let Some(enabled) = args.get("agentAutoTyping").and_then(|v| v.as_bool()) {
+                s.agent_auto_typing = enabled;
+            }
             if let Some(breed) = args.get("catBreed").and_then(|v| v.as_str()) {
                 let clean = sanitize_cat_id(breed);
                 if cat_exists(&clean) {
@@ -2400,6 +2521,28 @@ fn execute_tool(
             save_settings(&s);
             on_change();
             ok_text(serde_json::to_value(&s).unwrap_or(json!({})))
+        }
+        "codex_lifecycle" => {
+            let Some(hook) = args.get("hook_event_name").and_then(Value::as_str) else {
+                return err_text("Missing Codex hook_event_name.");
+            };
+            let reply = args.get("tool_response");
+            let failed = hook == "PostToolUse" && reply.is_some_and(|result| {
+                result.get("isError").and_then(Value::as_bool) == Some(true)
+                    || result.get("exit_code").and_then(Value::as_i64).is_some_and(|code| code != 0)
+            });
+            let failure;
+            let payload = if failed {
+                failure = json!({"hook_event_name": "PostToolUseFailure",
+                    "session_id": args["session_id"], "tool_name": args["tool_name"]});
+                &failure
+            } else {
+                args
+            };
+            if let Some(ev) = parse_hook_payload(payload, Some("Codex"), None, None) {
+                on_agent_event(ev);
+            }
+            ok_text(json!({}))
         }
         "set_agent_status" => {
             let default_src = if args.get("source").and_then(|v| v.as_str()).is_some() {
@@ -2566,7 +2709,10 @@ pub fn start_http_mcp_server<F, G>(
 {
     let actual_port = if port == 0 { 27420 } else { port };
     let on_change = Arc::new(on_change);
-    let on_agent_event = Arc::new(on_agent_event);
+    let on_agent_event = Arc::new(move |mut ev: AgentCompanionEvent| {
+        crate::agent_session::enrich_session_name(&mut ev);
+        on_agent_event(ev);
+    });
     std::thread::spawn(move || {
         let addr = format!("127.0.0.1:{}", actual_port);
         let Ok(listener) = TcpListener::bind(&addr) else {
@@ -3007,6 +3153,81 @@ fn handle_http_conn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_mcp_hooks_dispatch_status_without_a_hook_decision() {
+        let hooks: Value = serde_json::from_str(include_str!("codex_hooks.json")).unwrap();
+        for (event, expected) in [("UserPromptSubmit", "working"), ("PreToolUse", "working"),
+            ("PermissionRequest", "waiting"), ("PostToolUse", "error"), ("Interrupt", "idle"), ("Stop", "done")] {
+            let handler = &hooks[event][0]["hooks"][0];
+            assert_eq!(handler["type"], "mcp_tool");
+            let args = json!({"hook_event_name": event, "session_id": "test-thread", "tool_name": "Bash",
+                "tool_response": {"isError": true}, "permission_mode": "default"});
+            let calls = std::cell::Cell::new(0);
+            let result = execute_tool(handler["tool"].as_str().unwrap(), &args, &|| {}, &|ev| {
+                calls.set(calls.get() + 1);
+                assert_eq!(ev.status.as_deref(), Some(expected));
+                assert_eq!(ev.identity.session_id.as_deref(), Some("test-thread"));
+            });
+            assert_eq!(calls.get(), 1);
+            assert_eq!(result["content"][0]["text"], "{}");
+        }
+        let args = json!({"hook_event_name":"PermissionRequest","session_id":"test-thread","permission_mode":"dontAsk"});
+        execute_tool("codex_lifecycle", &args, &|| {}, &|_| panic!("unexpected waiting notification"));
+    }
+
+    #[test]
+    fn preserves_session_and_agent_identity_across_hook_transports() {
+        let hook = json!({
+            "hook_event_name": "PreToolUse", "session_id": "session-a",
+            "agent_id": "child-a", "parent_agent_id": "main", "event_id": "event-a",
+            "ts": 1234, "tool_name": "Read"
+        });
+        let ev = parse_hook_payload(&hook, Some("Codex"), None, None).unwrap();
+        assert_eq!(ev.identity.session_id.as_deref(), Some("session-a"));
+        assert_eq!(ev.identity.agent_id.as_deref(), Some("child-a"));
+        assert_eq!(ev.identity.parent_agent_id.as_deref(), Some("main"));
+        assert_eq!(ev.identity.event_id.as_deref(), Some("event-a"));
+        assert_eq!(ev.ts, 1234);
+        let wire = serde_json::to_value(&ev).unwrap();
+        assert_eq!(wire["sessionId"], "session-a");
+        assert_eq!(wire["agentId"], "child-a");
+        assert_eq!(serde_json::from_value::<AgentCompanionEvent>(wire).unwrap(), ev);
+
+        let notify = json!({"type": "agent-turn-complete", "thread-id": "session-a"});
+        let ev = parse_hook_payload(&notify, None, None, None).unwrap();
+        assert_eq!(ev.identity.session_id.as_deref(), Some("session-a"));
+        assert_eq!(ev.status.as_deref(), Some("done"));
+    }
+
+    #[test]
+    fn identifies_child_lifecycle_without_finishing_an_unidentified_parent() {
+        for hook in ["SubagentStart", "SubagentStop"] {
+            let raw = json!({"hook_event_name": hook, "session_id": "session-a"});
+            assert!(parse_hook_payload(&raw, None, None, None).is_none());
+        }
+        let raw = json!({
+            "hook_event_name": "SubagentStop", "session_id": "session-a", "agent_id": "child-a"
+        });
+        let ev = parse_hook_payload(&raw, None, None, None).unwrap();
+        assert_eq!(ev.identity.lifecycle.as_deref(), Some("subagent_stop"));
+        assert_eq!(ev.text.as_deref(), Some("子任务完成"));
+        assert_eq!(ev.sound, Some(false));
+        let raw = json!({"hook_event_name": "SessionEnd", "session_id": "session-a"});
+        let ev = parse_hook_payload(&raw, None, None, None).unwrap();
+        assert_eq!(ev.identity.lifecycle.as_deref(), Some("session_end"));
+    }
+
+    #[test]
+    fn direct_status_and_legacy_events_remain_compatible() {
+        let raw = json!({"status": "working", "sessionId": "s", "agentId": "a"});
+        let ev = parse_hook_payload(&raw, Some("MCP"), None, None).unwrap();
+        assert_eq!(ev.identity.session_id.as_deref(), Some("s"));
+        assert_eq!(ev.identity.agent_id.as_deref(), Some("a"));
+        let raw = json!({"kind": "status", "status": "working"});
+        let ev: AgentCompanionEvent = serde_json::from_value(raw).unwrap();
+        assert_eq!(ev.identity, AgentIdentity::default());
+    }
 
     #[test]
     fn loopback_authority_validation_rejects_spoofing_and_userinfo() {

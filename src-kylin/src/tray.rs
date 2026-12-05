@@ -115,6 +115,11 @@ pub fn build_tray_items(s: &AppSettings, paused: bool) -> Vec<TrayItemSpec> {
         s.keyboard_layout == "65",
     ));
     items.push(TrayItemSpec::check(
+        "kb:87",
+        t(lang, "tray.kb_87"),
+        s.keyboard_layout == "87",
+    ));
+    items.push(TrayItemSpec::check(
         "kb:98",
         t(lang, "tray.kb_98"),
         s.keyboard_layout == "98",
@@ -187,9 +192,14 @@ pub fn build_tray_items(s: &AppSettings, paused: bool) -> Vec<TrayItemSpec> {
     // Appearance & Interaction submenu
     items.push(TrayItemSpec::submenu_start(t(lang, "tray.interact_menu")));
     items.push(TrayItemSpec::check(
+        "render:fur",
+        t(lang, "menu.render_fur"),
+        s.render_mode == "fur",
+    ));
+    items.push(TrayItemSpec::check(
         "render:3d",
         t(lang, "menu.render_3d"),
-        s.render_mode != "2d",
+        s.render_mode == "3d",
     ));
     items.push(TrayItemSpec::check(
         "render:2d",

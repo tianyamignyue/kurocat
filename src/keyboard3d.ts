@@ -180,35 +180,45 @@ export class TaperTube3D {
   private readonly B = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
 
-  constructor(segments: number, radial: number, material: THREE.Material, renderOrder = 0) {
+  constructor(segments: number, radial: number, material: THREE.Material, renderOrder = 0, withUVs = false) {
     this.n = segments;
-    this.m = radial;
-    this.cosTable = new Float32Array(radial);
-    this.sinTable = new Float32Array(radial);
-    for (let j = 0; j < radial; j++) {
-      const a = (j / radial) * Math.PI * 2;
+    // Textured tubes duplicate the seam so UVs wrap without smearing across the last face.
+    const stride = withUVs ? radial + 1 : radial;
+    this.m = stride;
+    this.cosTable = new Float32Array(stride);
+    this.sinTable = new Float32Array(stride);
+    for (let j = 0; j < stride; j++) {
+      const a = ((j % radial) / radial) * Math.PI * 2;
       this.cosTable[j] = Math.cos(a);
       this.sinTable[j] = Math.sin(a);
     }
 
     const geo = new THREE.BufferGeometry();
-    const count = (segments + 1) * radial;
+    const count = (segments + 1) * stride;
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
     geo.setAttribute(
       'along',
       new THREE.BufferAttribute(
-        Float32Array.from({ length: count }, (_, k) => Math.floor(k / radial) / segments),
+        Float32Array.from({ length: count }, (_, k) => Math.floor(k / stride) / segments),
         1,
       ),
     );
+    if (withUVs) {
+      const uv = new Float32Array(count * 2);
+      for (let k = 0; k < count; k++) {
+        uv[2 * k] = (k % stride) / radial;
+        uv[2 * k + 1] = Math.floor(k / stride) / segments;
+      }
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
     const index: number[] = [];
     for (let i = 0; i < segments; i++) {
       for (let j = 0; j < radial; j++) {
-        const a = i * radial + j;
-        const b = i * radial + ((j + 1) % radial);
-        const c = a + radial;
-        const d = b + radial;
+        const a = i * stride + j;
+        const b = i * stride + ((j + 1) % stride);
+        const c = a + stride;
+        const d = b + stride;
         index.push(a, b, c, b, d, c);
       }
     }
@@ -968,9 +978,9 @@ export class KeyboardAndMouse3D {
       depthTest: false,
     });
 
-    // Subtle playful KuroCat keyboard tilt matching original catEngine.ts
+    // Tilt the key bed toward the viewer while keeping the rows level in the front view.
     this.boardGroup.position.set(0.24, 0.015, 1.08);
-    this.boardGroup.rotation.set(0.06, -0.042, 0);
+    this.boardGroup.rotation.x = 0.06;
     this.deskGroup.add(this.boardGroup);
 
     // Build Cordless KuroCat Oval Split-Plate Mini Mouse
@@ -1986,13 +1996,14 @@ export class KeyboardAndMouse3D {
     this.mouseLabelLMat.needsUpdate = true;
     this.mouseLabelRMat.needsUpdate = true;
 
-    const U = layoutId === '108' ? 0.122 : layoutId === '98' ? 0.134 : 0.150;
+    const U = layoutId === '108' ? 0.122 : layoutId === '87' ? 0.132 : layoutId === '98' ? 0.134 : 0.150;
     const CAP = U * (mac ? 0.92 : 0.87);
     const W = layout.totalUnits * U + 0.14;
-    const D = layout.totalRows * U + 0.14;
+    // Match the Keychron K8 Pro aluminum case (359 x 127 mm) around the 87-key grid.
+    const D = layoutId === '87' ? W * (127 / 359) : layout.totalRows * U + 0.14;
     this.boardWidth = W;
     this.boardH = mac ? 0.042 : 0.112;
-    this.capH = mac ? 0.016 : layoutId === '108' ? 0.048 : layoutId === '98' ? 0.052 : 0.056;
+    this.capH = mac ? 0.016 : layoutId === '108' ? 0.048 : layoutId === '87' ? 0.048 : layoutId === '98' ? 0.052 : 0.056;
 
     this.boardGroup.position.set(0.24, 0.015, 1.08);
     this.padHome
@@ -2000,12 +2011,12 @@ export class KeyboardAndMouse3D {
       .applyQuaternion(this.boardGroup.quaternion)
       .add(this.boardGroup.position);
     this.mouseHome.set(
-      layoutId === '108' ? -1.46 : layoutId === '98' ? -1.32 : -1.16,
+      layoutId === '108' ? -1.46 : layoutId === '87' ? -1.30 : layoutId === '98' ? -1.32 : -1.16,
       0.015,
       0.96,
     );
     this.tabletHome.set(
-      layoutId === '108' ? -1.56 : layoutId === '98' ? -1.42 : -1.26,
+      layoutId === '108' ? -1.56 : layoutId === '87' ? -1.40 : layoutId === '98' ? -1.42 : -1.26,
       0.015,
       1.03,
     );

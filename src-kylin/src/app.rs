@@ -40,6 +40,7 @@ const PERIODIC_WEBVIEW_TRIM_INPUT_QUIET_MS: u64 = 2_500;
 pub fn base_dimensions(layout: &str) -> (f64, f64) {
     match layout {
         "108" => (BASE_WIDTH_108, BASE_HEIGHT_108),
+        "87" => (480.0, 456.0),
         "98" => (BASE_WIDTH_98, BASE_HEIGHT_98),
         _ => (BASE_WIDTH, BASE_HEIGHT),
     }
@@ -2088,7 +2089,7 @@ fn is_over_interactive_silhouette(rx: f64, ry: f64, layout: &str, peek_edge: &st
     }
     let (cat_cx, cat_rx, tail_max_x, desk_min_x, desk_max_x, desk_max_y) = match layout {
         "108" => (0.51, 0.21, 0.85, 0.04, 0.96, 0.95),
-        "98" => (0.495, 0.23, 0.875, 0.05, 0.96, 0.94),
+        "87" | "98" => (0.495, 0.23, 0.875, 0.05, 0.96, 0.94),
         _ => (0.48, 0.25, 0.90, 0.06, 0.95, 0.94),
     };
     let dx = (rx - cat_cx) / cat_rx;
@@ -2283,6 +2284,7 @@ fn start_hit_test_loop(app: AppHandle) {
                 };
                 let layout_static: &'static str = match layout_str.as_str() {
                     "108" => "108",
+                    "87" => "87",
                     "98" => "98",
                     "macbook" => "macbook",
                     _ => "65",

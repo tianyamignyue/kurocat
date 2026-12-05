@@ -1,3 +1,5 @@
+import type { KeyboardLayoutId } from './keyboardLayout';
+import type { PointingSample } from './pointingAction';
 import idleUrl from './assets/dafeiyu/notail_idle.webp';
 import blinkUrl from './assets/dafeiyu/notail_blink.webp';
 import shyUrl from './assets/dafeiyu/notail_shy.webp';
@@ -22,7 +24,8 @@ export interface DaFeiYuLayout {
   privacyMode: boolean;
   privacyTypingAt: number;
   is108: boolean;
-  keyboardLayout?: '65' | '98' | '108' | 'macbook';
+  keyboardLayout?: KeyboardLayoutId;
+  pointing?: PointingSample | null;
   peekAmount?: number;
 }
 
@@ -62,7 +65,7 @@ function resolveBigFishLayoutMetrics(layout: DaFeiYuLayout) {
       maxMouseReach: 96,
     };
   }
-  if (id === '98') {
+  if (id === '87' || id === '98') {
     return {
       charX: 232,
       baseCharY: 365,
@@ -946,6 +949,7 @@ export class DaFeiYuRenderer {
     dt: number,
     now: number,
     layout: DaFeiYuLayout,
+    foreground: CanvasRenderingContext2D | null,
   ): void {
     const g = this.computeGeom(now, layout);
     const shL = g.spritePointToWorld(0.39, 0.653);
@@ -1036,9 +1040,26 @@ export class DaFeiYuRenderer {
       }
     }
 
+    if (layout.pointing && !layout.privacyMode) {
+      const { point, weight, gesture } = layout.pointing;
+      const shoulder = gesture !== 'point' ? shL : shR;
+      const dx = point.x - shoulder.x;
+      const dy = point.y - shoulder.y;
+      const reach = Math.min(1, 96 / Math.max(1, Math.hypot(dx, dy)));
+      const x = gesture === 'point' && dy < -30 ? Math.max(shR.x + 22, shR.x + dx * reach) : shoulder.x + dx * reach;
+      const y = shoulder.y + dy * reach;
+      if (gesture !== 'point') {
+        lTargetX += (x - lTargetX) * weight;
+        lTargetY += (y - lTargetY) * weight;
+      } else {
+        rTargetX += (x - rTargetX) * weight;
+        rTargetY += (y - rTargetY) * weight;
+      }
+    }
+    const sweeping = !!layout.pointing && layout.pointing.gesture !== 'point';
     const hLerp = 1 - Math.exp(-26 * dt);
-    this.leftHand.x += (lTargetX - this.leftHand.x) * hLerp;
-    this.leftHand.y += (lTargetY - this.leftHand.y) * hLerp;
+    this.leftHand.x += (lTargetX - this.leftHand.x) * (sweeping ? 1 : hLerp);
+    this.leftHand.y += (lTargetY - this.leftHand.y) * (sweeping ? 1 : hLerp);
     this.rightHand.x += (rTargetX - this.rightHand.x) * hLerp;
     this.rightHand.y += (rTargetY - this.rightHand.y) * hLerp;
     this.leftHand.squash *= Math.exp(-14 * dt);
@@ -1053,7 +1074,7 @@ export class DaFeiYuRenderer {
       this.leftHand.y,
       'left',
       this.leftHand.squash,
-      mouseMode ? maxMouseReach : 72,
+      sweeping ? 96 : mouseMode ? maxMouseReach : 72,
     );
     this.drawChubbyArm(
       ctx,
@@ -1063,9 +1084,16 @@ export class DaFeiYuRenderer {
       this.rightHand.y,
       'right',
       this.rightHand.squash,
-      mouseMode ? 86 : 72,
+      layout.pointing?.gesture === 'point' ? 105 : mouseMode ? 86 : 72,
     );
 
+    if (foreground && layout.pointing) {
+      const left = sweeping;
+      const hand = left ? this.leftHand : this.rightHand;
+      const shoulder = left ? shL : shR;
+      this.drawChubbyArm(foreground, shoulder.x, shoulder.y, hand.x, hand.y,
+        left ? 'left' : 'right', hand.squash, left ? 96 : 105);
+    }
     // 4) Water droplets & hearts
     for (const p of this.particles) {
       ctx.save();

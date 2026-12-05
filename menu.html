@@ -180,7 +180,8 @@
             <div class="section-collapse-body">
               <div class="setting-row" id="render-mode-row">
               <span class="setting-label" data-i18n="menu.render_mode_short">渲染模式</span>
-              <div class="seg-control seg-2">
+              <div class="seg-control seg-3">
+                <button class="seg-btn" data-rendermode="fur" data-i18n="menu.render_fur" data-i18n-title="menu.render_fur_title" type="button" title="PBR 毛皮、双层绒毛、轮廓毛与轮廓光">绒毛</button>
                 <button
                   class="seg-btn active"
                   data-rendermode="3d"
@@ -580,8 +581,9 @@
               </span>
             </button>
             <div class="section-collapse-body">
-              <div class="seg-control seg-4">
+              <div class="seg-control seg-5">
                 <button class="seg-btn active" data-kblayout="65" data-i18n="menu.kb_65_short" type="button">65%</button>
+                <button class="seg-btn" data-kblayout="87" data-i18n="menu.kb_87_short" type="button">87 键</button>
                 <button class="seg-btn" data-kblayout="98" data-i18n="menu.kb_98_short" type="button">98 键</button>
                 <button class="seg-btn" data-kblayout="108" data-i18n="menu.kb_108_short" type="button">108 键</button>
                 <button class="seg-btn" data-kblayout="macbook" data-i18n="menu.kb_macbook" type="button">MacBook</button>
@@ -740,6 +742,17 @@
                 />
               </div>
               <div class="card-divider"></div>
+              <button class="toggle-row" data-action="toggle-agent-typing" type="button" role="switch" aria-checked="false" id="sw-agent-typing">
+                <span class="toggle-label-wrap">
+                  <svg class="section-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                  </svg>
+                  <span class="toggle-label" data-i18n="menu.toggle_agent_typing">Agent 自动打字</span>
+                </span>
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+              </button>
               <button class="toggle-row" data-action="toggle-typing-sound" type="button" role="switch" aria-checked="false" id="sw-typing-sound">
                 <span class="toggle-label" data-i18n="menu.toggle_typing_sound">打字键鼠音效</span>
                 <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>

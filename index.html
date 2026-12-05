@@ -74,6 +74,7 @@
       <div class="menu-scale-row" id="render-mode-row">
         <span class="menu-scale-label" data-i18n="menu.render_mode_label">视觉模式（可选 3D / 2D）</span>
         <div class="kb-pills">
+          <button class="kb-pill" data-rendermode="fur" data-i18n="menu.render_fur" data-i18n-title="menu.render_fur_title" type="button" title="PBR 毛皮、双层绒毛、轮廓毛与轮廓光">绒毛</button>
           <button class="kb-pill active" data-rendermode="3d" data-i18n="menu.render_3d" type="button">✨ 3D 立体</button>
           <button class="kb-pill" data-rendermode="2d" data-i18n="menu.render_2d" type="button">🎨 2D 经典</button>
         </div>
@@ -221,6 +222,10 @@
         <span data-i18n="menu.toggle_mcp">开启 MCP 扩展</span>
         <span class="menu-check" id="chk-mcp">✓</span>
       </button>
+      <button class="menu-item" data-action="toggle-agent-typing" role="switch" aria-checked="false">
+        <span data-i18n="menu.toggle_agent_typing">AI 工作时自动敲键</span>
+        <span class="menu-check" id="chk-agent-typing"></span>
+      </button>
       <button class="menu-item" data-action="copy-mcp" id="btn-copy-mcp">
         <span data-i18n="menu.copy_mcp">复制 MCP 配置</span>
         <span class="menu-hint" id="mcp-copy-hint" data-i18n="menu.mcp_hint">AI 捏猫</span>
@@ -232,8 +237,9 @@
       <div class="menu-sep"></div>
       <div class="menu-scale-row">
         <span class="menu-scale-label" data-i18n="menu.kb_label">键盘配列与方向</span>
-        <div class="kb-pills kb-pills-4">
+        <div class="kb-pills kb-pills-5">
           <button class="kb-pill active" data-kblayout="65" data-i18n="menu.kb_65_short">65%</button>
+          <button class="kb-pill" data-kblayout="87" data-i18n="menu.kb_87_short">87 键</button>
           <button class="kb-pill" data-kblayout="98" data-i18n="menu.kb_98_short">98 键</button>
           <button class="kb-pill" data-kblayout="108" data-i18n="menu.kb_108_short">108 键</button>
           <button class="kb-pill" data-kblayout="macbook" data-i18n="menu.kb_macbook">MacBook</button>

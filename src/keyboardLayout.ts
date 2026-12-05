@@ -1,9 +1,9 @@
 import { MACBOOK_LAYOUT } from './macbookLayout';
 
-export type KeyboardLayoutId = '65' | '98' | '108' | 'macbook';
+export type KeyboardLayoutId = '65' | '87' | '98' | '108' | 'macbook';
 
 export function isKeyboardLayoutId(raw: unknown): raw is KeyboardLayoutId {
-  return raw === '65' || raw === '98' || raw === '108' || raw === 'macbook';
+  return raw === '65' || raw === '87' || raw === '98' || raw === '108' || raw === 'macbook';
 }
 
 export function normalizeKeyboardLayout(raw: unknown): KeyboardLayoutId {
@@ -403,12 +403,21 @@ export const KEYBOARD_KEYS_98: KeySpec[] = [
 
 export const KEYBOARD_KEYS = KEYBOARD_KEYS_65;
 
+// ANSI TKL keeps the main, function and navigation clusters, without the numpad or its media row.
+export const KEYBOARD_KEYS_87: KeySpec[] = KEYBOARD_KEYS_108.filter((key) => key.uStart < NUM_X);
+
 export const KEYBOARD_LAYOUTS: Record<KeyboardLayoutId, KeyboardLayoutDef> = {
   '65': {
     id: '65',
     totalUnits: 15,
     totalRows: 5,
     keys: KEYBOARD_KEYS_65,
+  },
+  '87': {
+    id: '87',
+    totalUnits: NAV_X + 3,
+    totalRows: 6.25,
+    keys: KEYBOARD_KEYS_87,
   },
   '98': {
     id: '98',
@@ -427,12 +436,13 @@ export const KEYBOARD_LAYOUTS: Record<KeyboardLayoutId, KeyboardLayoutDef> = {
 
 const vkLookups: Record<KeyboardLayoutId, Map<number, KeySpec>> = {
   '65': new Map<number, KeySpec>(),
+  '87': new Map<number, KeySpec>(),
   '98': new Map<number, KeySpec>(),
   '108': new Map<number, KeySpec>(),
   macbook: new Map<number, KeySpec>(),
 };
 
-for (const layoutId of ['65', '98', '108', 'macbook'] as const) {
+for (const layoutId of ['65', '87', '98', '108', 'macbook'] as const) {
   for (const key of KEYBOARD_LAYOUTS[layoutId].keys) {
     for (const vk of key.vkCodes) {
       vkLookups[layoutId].set(vk, key);

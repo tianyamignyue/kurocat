@@ -298,6 +298,7 @@ pub fn default_render_mode() -> String {
 pub fn normalize_render_mode(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "2d" => "2d".to_string(),
+        "pbr" | "fur" => "fur".to_string(),
         _ => "3d".to_string(),
     }
 }
@@ -547,6 +548,7 @@ pub fn default_keyboard_layout() -> String {
 pub fn normalize_keyboard_layout(raw: &str) -> String {
     match raw.trim() {
         "108" => "108".to_string(),
+        "87" => "87".to_string(),
         "98" => "98".to_string(),
         "macbook" => "macbook".to_string(),
         _ => "65".to_string(),
@@ -653,6 +655,8 @@ pub struct AppSettings {
     pub cat_breed: String,
     #[serde(default = "default_lao_wu_handover")]
     pub lao_wu_handover: bool,
+    #[serde(default)]
+    pub agent_auto_typing: bool,
     #[serde(default = "default_mcp_enabled")]
     pub mcp_enabled: bool,
     #[serde(default = "default_mcp_port")]
@@ -741,6 +745,7 @@ impl Default for AppSettings {
             autostart_admin: false,
             cat_breed: default_cat_breed(),
             lao_wu_handover: default_lao_wu_handover(),
+            agent_auto_typing: false,
             mcp_enabled: default_mcp_enabled(),
             mcp_port: default_mcp_port(),
             keyboard_layout: default_keyboard_layout(),
@@ -1065,6 +1070,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fur_render_modes_preserve_classic_defaults() {
+        assert_eq!(normalize_render_mode(" PBR "), "fur");
+        assert_eq!(normalize_render_mode(" Fur "), "fur");
+        assert_eq!(normalize_render_mode("2d"), "2d");
+        assert_eq!(normalize_render_mode("3d-flat"), "3d");
+        assert_eq!(AppSettings::default().render_mode, "3d");
+    }
+
+    #[test]
+    fn keyboard_layout_accepts_tkl_and_preserves_legacy_fallback() {
+        for layout in ["65", "87", "108"] {
+            assert_eq!(normalize_keyboard_layout(layout), layout);
+        }
+        assert_eq!(normalize_keyboard_layout(" 87 "), "87");
+        assert_eq!(normalize_keyboard_layout("invalid"), "65");
+    }
+
+    #[test]
+    fn tkl_settings_round_trip_without_losing_tail_keys() {
+        let mut settings = AppSettings::default();
+        settings.keyboard_layout = normalize_keyboard_layout("87");
+        settings.tail_key_mode = "custom".to_string();
+        settings.tail_key_ids = vec!["up".to_string(), "home".to_string(), "f12".to_string()];
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["keyboardLayout"], "87");
+        let restored: AppSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.keyboard_layout, "87");
+        assert_eq!(restored.tail_key_ids, settings.tail_key_ids);
+    }
+
+
+    #[test]
     fn tail_key_mode_normalizes_safely() {
         assert_eq!(normalize_tail_key_mode("smart"), "smart");
         assert_eq!(normalize_tail_key_mode(" CUSTOM "), "custom");
@@ -1103,7 +1140,19 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(legacy).expect("legacy json should parse");
         assert_eq!(parsed.tail_key_mode, "smart");
         assert_eq!(parsed.tail_key_ids, default_tail_key_ids());
+        assert!(!parsed.agent_auto_typing);
         assert!(!parsed.typing_sound_enabled);
+    }
+
+    #[test]
+    fn agent_auto_typing_preference_round_trips() {
+        let mut settings = AppSettings::default();
+        assert!(!settings.agent_auto_typing);
+        settings.agent_auto_typing = true;
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["agentAutoTyping"], true);
+        let restored: AppSettings = serde_json::from_value(json).unwrap();
+        assert!(restored.agent_auto_typing);
     }
 
     #[test]

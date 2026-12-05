@@ -66,7 +66,8 @@ import {
   t,
 } from './i18n';
 
-type DesktopRenderMode = '2d' | '3d';
+import { apply3DRenderMode, isRenderMode, type RenderMode } from './renderMode';
+
 type HeadphoneMode = 'auto' | 'on' | 'off';
 
 interface AppSettings {
@@ -80,6 +81,7 @@ interface AppSettings {
   showKeyBubbles: boolean;
   soundEnabled: boolean;
   idlePurrEnabled?: boolean;
+  agentAutoTyping?: boolean;
   typingSoundEnabled?: boolean;
   soundVolume?: number;
   soundMuted?: boolean;
@@ -105,7 +107,7 @@ interface AppSettings {
   liveCaptureEnabled?: boolean;
   liveChromaColor?: 'blue' | 'green' | 'magenta';
   liveHidePet?: boolean;
-  renderMode?: DesktopRenderMode;
+  renderMode?: RenderMode;
   collarColor?: CollarColorId;
   catNameTags?: CatNameTagMap;
   headphoneMode?: HeadphoneMode;
@@ -463,6 +465,7 @@ function renderTreatHud(st: TreatStatusSnapshot): void {
 function cleanupTreatModeDesktop(stopEngines: boolean): void {
   const wasActive = treatModeActive;
   treatModeActive = false;
+  if (wasActive) agentCompanion.syncExternalActivityState();
   treatPointerDown = false;
   canvas.classList.remove('treat-mode');
   canvas3d.classList.remove('treat-mode');
@@ -525,6 +528,7 @@ function startTreatModeDesktop(flavor?: string): void {
   const resolved = normalizeTreatFlavor(flavor ?? settings.treatFlavor);
   treatActiveFlavor = resolved;
   treatModeActive = true;
+  agentCompanion.syncExternalActivityState();
   treatPointerDown = false;
   lastTreatDomMoveAt = 0;
   canvas.classList.add('treat-mode');
@@ -1000,6 +1004,7 @@ let bubbleHeadroomEpoch = 0;
 let lastBubbleReqTop = 0;
 let lastBubbleReqHoriz = 0;
 let bubbleHeadroomInFlight = false;
+let bubbleHeadroomRecheckPending = false;
 let bubbleHeadroomQueuedReq: BubbleHeadroomRequest | null = null;
 let bubbleHeadroomShrinkTimer: number | null = null;
 let bubbleLayoutRafId: number | null = null;
@@ -1070,9 +1075,9 @@ function applyAgentBubbleStackPosition(): {
     !agentBubbleEl.classList.contains('hidden') && agentCompanion.getActiveSessionCount() > 0;
   const stackH = visible ? agentBubbleEl.offsetHeight : 0;
   const topMargin = 6;
-  const neededHeadroomLog = visible
-    ? Math.max(0, Math.ceil(stackH - anchor.builtInHeadroomPx))
-    : 0;
+  // Reuse the top inset between task updates so a disappearing row cannot move the pet.
+  const neededHeadroomLog = Math.max(appliedBubbleHeadroomLog,
+    Math.ceil(Math.max(256, stackH) - anchor.builtInHeadroomPx));
   const handoverActive = Boolean(document.documentElement.style.getPropertyValue('--pet-stage-w'));
   const neededHorizLog =
     visible && !handoverActive
@@ -1099,6 +1104,7 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
   const curHoriz = Math.round(appliedBubbleLeftLog + appliedBubbleRightLog);
   if (
     !bubbleHeadroomInFlight &&
+    !bubbleHeadroomRecheckPending &&
     ((targetTop === curTop && targetHoriz === curHoriz) ||
       (targetTop === lastBubbleReqTop && targetHoriz === lastBubbleReqHoriz))
   ) {
@@ -1145,6 +1151,7 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
     }
   }
 
+  bubbleHeadroomRecheckPending = false;
   const reqEpoch = bubbleHeadroomEpoch;
   lastBubbleReqTop = targetTop;
   lastBubbleReqHoriz = targetHoriz;
@@ -1213,6 +1220,10 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
       bubbleHeadroomInFlight = false;
       const queued = bubbleHeadroomQueuedReq;
       bubbleHeadroomQueuedReq = null;
+      if (bubbleHeadroomRecheckPending) {
+        scheduleAgentBubbleLayout();
+        return;
+      }
       if (
         queued !== null &&
         reqEpoch === bubbleHeadroomEpoch &&
@@ -1231,7 +1242,9 @@ function syncAgentBubbleLayout(): void {
   const needsGrow = neededHeadroomLog > currentTop || neededHorizLog > currentHoriz;
   const needsShrink = neededHeadroomLog < currentTop || neededHorizLog < currentHoriz;
 
-  if (needsGrow) {
+  if (bubbleHeadroomRecheckPending) {
+    flushBubbleHeadroomRequest({ top: neededHeadroomLog, horiz: neededHorizLog });
+  } else if (needsGrow) {
     if (bubbleHeadroomShrinkTimer !== null) {
       window.clearTimeout(bubbleHeadroomShrinkTimer);
       bubbleHeadroomShrinkTimer = null;
@@ -1486,7 +1499,7 @@ function syncEngine3DState(): void {
       : 'none';
 
   engine3d.showKeyBubbles = settings.showKeyBubbles;
-  engine3d.setRenderStyle('3d');
+  apply3DRenderMode(engine3d, settings.renderMode ?? '3d');
   if (activeCat && !engine3d.isHandoverActive()) {
     engine3d.setCatSkin(activeCat);
   }
@@ -1992,6 +2005,8 @@ function setHoverFadeState(nextActive: boolean, immediateRestore = false): void 
 let adminStatus: { supported: boolean; elevated: boolean } = { supported: false, elevated: false };
 
 function syncMenuUI(): void {
+  agentCompanion.setAutoTypingEnabled(settings.agentAutoTyping === true);
+  document.querySelector('[data-action="toggle-agent-typing"]')?.setAttribute('aria-checked', String(settings.agentAutoTyping === true));
   setActiveLocale(settings.language, resolvedBackendLocale);
   applyDomTranslations();
   engine3d?.syncPrivacyLabel();
@@ -2044,6 +2059,7 @@ function syncMenuUI(): void {
       const el = document.getElementById(id);
       if (el) el.textContent = on ? '✓' : '';
     };
+    setCheck('chk-agent-typing', settings.agentAutoTyping === true);
     setCheck('chk-privacy', settings.privacyPasswordGuard !== false);
     setCheck('chk-bubbles', settings.showKeyBubbles);
     setCheck('chk-lock', settings.clickThroughLocked);
@@ -2100,7 +2116,7 @@ function syncMenuUI(): void {
     }
     renderBreedPills();
 
-    const renderMode: DesktopRenderMode = settings.renderMode === '2d' ? '2d' : '3d';
+    const renderMode = settings.renderMode ?? '3d';
     menuEl.querySelectorAll<HTMLButtonElement>('[data-rendermode]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.rendermode === renderMode);
     });
@@ -2487,7 +2503,7 @@ async function confirmTailPicker(): Promise<void> {
 }
 
 async function applySettingsPatch(patch: Partial<AppSettings>): Promise<void> {
-  if (patch.renderMode === '3d') {
+  if (patch.renderMode && patch.renderMode !== '2d') {
     webgl3dUnavailable = false;
   }
   const seq = ++settingsPatchSeq;
@@ -3481,6 +3497,11 @@ async function bootstrap(): Promise<void> {
   await listen<{ stageId: number }>('kuro-handover-stage-cancelled', (ev) => {
     document.documentElement.style.removeProperty('--pet-stage-w');
     engine3d?.onDesktopStageCancelled(ev.payload.stageId);
+  });
+
+  await listen('kuro-bubble-headroom-recheck', () => {
+    bubbleHeadroomRecheckPending = true;
+    scheduleAgentBubbleLayout();
   });
 
   await listen<number | null>('kuro-bubble-headroom-reset', (ev) => {
@@ -4522,7 +4543,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const renderModeAttr = target.dataset.rendermode;
-    if (renderModeAttr === '2d' || renderModeAttr === '3d') {
+    if (isRenderMode(renderModeAttr)) {
       void applySettingsPatch({ renderMode: renderModeAttr });
       return;
     }
@@ -4630,6 +4651,9 @@ async function bootstrap(): Promise<void> {
       case 'toggle-lock':
         void applySettingsPatch({ clickThroughLocked: !settings.clickThroughLocked });
         closeContextMenu();
+        break;
+      case 'toggle-agent-typing':
+        void applySettingsPatch({ agentAutoTyping: !settings.agentAutoTyping });
         break;
       case 'toggle-sound':
         void applySettingsPatch({ soundEnabled: !settings.soundEnabled });

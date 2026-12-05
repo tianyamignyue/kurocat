@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { KuroCatEngine3D } from './catEngine3d';
+import { PawIkCurve } from './pawIk3d';
 import { TaperTube3D, clamp, mix, smoothstep } from './keyboard3d';
 import { TREAT_FLAVORS } from './treatTypes';
 import { onLocaleChange, t } from './i18n';
@@ -2842,6 +2843,7 @@ export class DesktopFishingController {
   private readonly tmpGripL = new THREE.Vector3();
   private readonly tmpGripR = new THREE.Vector3();
   private readonly tmpArmOffset1 = new THREE.Vector3();
+  private readonly armIk = new PawIkCurve();
   private readonly tmpArmOffset2 = new THREE.Vector3();
   private readonly tmpLocalLook = new THREE.Vector3();
   private readonly tmpInvHead = new THREE.Matrix4();
@@ -3901,6 +3903,8 @@ export class DesktopFishingController {
       }
       arm.c1.copy(arm.shoulder).lerp(arm.hand, 0.38).add(this.tmpArmOffset1);
       arm.c2.copy(arm.shoulder).lerp(arm.hand, 0.72).add(this.tmpArmOffset2);
+      const action = this.phase === 'caught' ? 'catchHold' : arm.s < 0 ? 'reelGrip' : 'rodGrip';
+      this.armIk.apply(arm, arm.hand, this.intern.catRoot.matrixWorld, action);
 
       arm.limb.update(
         (u, out) => {

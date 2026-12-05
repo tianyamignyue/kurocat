@@ -1,15 +1,20 @@
 import { catAudio } from './audio';
 import { resolveDisplayLabel } from './agentCompanionLabel';
+import { POINT_DURATION_MS, triggerSweep, type PointingTarget } from './pointingAction';
+import './agentCompanion.css';
+import codexIcon from './assets/agents/codex.png';
+import claudeIcon from './assets/agents/claude.svg';
+import deepseekIcon from './assets/agents/deepseek.svg';
 
 export type AgentStatusKind = 'working' | 'thinking' | 'waiting' | 'done' | 'error' | 'idle';
 export type AgentActionKind =
   | 'happy'
-  | 'pet'
   | 'wag'
-  | 'angry'
   | 'boop'
   | 'chin'
   | 'dizzy'
+  | 'pet'
+  | 'angry'
   | 'curious'
   | 'sleep'
   | 'wake'
@@ -20,11 +25,13 @@ export interface AgentCompanionEvent {
   status?: AgentStatusKind | string;
   action?: AgentActionKind | string;
   source?: string;
-  /**
-   * Optional session key for multi-session clients (e.g. concurrent Claude/Codex/DSH tasks).
-   * Falls back to `source` when omitted, preserving single-session behavior.
-   */
   session?: string;
+  sessionId?: string;
+  sessionName?: string;
+  agentId?: string;
+  parentAgentId?: string;
+  eventId?: string;
+  lifecycle?: string;
   text?: string;
   tool?: string;
   autoType?: boolean;
@@ -33,7 +40,7 @@ export interface AgentCompanionEvent {
   ts?: number;
 }
 
-export interface AgentCompanionTarget {
+export interface AgentCompanionTarget extends PointingTarget {
   onKeyDown(vk: number, repeat?: boolean): void;
   onKeyUp(vk: number): void;
   triggerCuriousDemo(duration?: number): void;
@@ -65,23 +72,6 @@ const RIGHT_CODING_VKS: readonly number[] = [
   0xba, 0xbc, 0xbe, 0xbf, 0xdb, 0xdd, 0xde, 0xbd, 0xbb,
   0x36, 0x37, 0x38, 0x39, 0x30,
 ];
-
-type BubbleTone = 'working' | 'thinking' | 'waiting' | 'done' | 'error' | 'info';
-
-interface SessionBubble {
-  key: string;
-  label: string;
-  text: string;
-  tone: BubbleTone;
-  status: AgentStatusKind;
-  autoType: boolean;
-  ttlTimer: number | null;
-}
-
-interface SessionGuard {
-  lastTs: number;
-  doneAt: number;
-}
 
 export interface AgentBubbleAnchorInput {
   stageHeight: number;
@@ -118,9 +108,9 @@ export function computeAgentBubbleAnchor(input: AgentBubbleAnchorInput): AgentBu
   } else if (isDafeiyu) {
     headTopFrac = layout === '108' ? 0.195 : layout === '98' ? 0.205 : 0.215;
   } else if (input.is3D) {
-    if (layout === '108') headTopFrac = input.headphonesOn ? 0.185 : 0.208;
-    else if (layout === '98') headTopFrac = input.headphonesOn ? 0.159 : 0.184;
-    else headTopFrac = input.headphonesOn ? 0.134 : 0.162;
+    if (layout === '108') headTopFrac = input.headphonesOn ? 0.070 : 0.085;
+    else if (layout === '98' || layout === '87') headTopFrac = input.headphonesOn ? 0.030 : 0.046;
+    else headTopFrac = input.headphonesOn ? 0.025 : 0.040;
   } else {
     if (layout === '108') headTopFrac = input.headphonesOn ? 0.112 : 0.145;
     else if (layout === '98') headTopFrac = input.headphonesOn ? 0.128 : 0.164;
@@ -139,10 +129,39 @@ export interface AgentCompanionOptions {
   getTarget: () => AgentCompanionTarget | null;
   is3DTarget: () => boolean;
   allowSound: () => boolean;
-  /** Returns true when pet is busy in an exclusive activity (e.g. fishing / treat feeding) — keeps status bubble visible while pausing virtual typing & disruptive pet actions. */
   isTypingBlocked?: () => boolean;
   onLayoutChange?: () => void;
 }
+
+interface AgentState {
+  event: AgentCompanionEvent;
+  status: AgentStatusKind;
+  isChild: boolean;
+  expiresAt: number;
+  receivedAt: number;
+}
+
+interface SessionRow {
+  key: string;
+  source: string;
+  label: string;
+  detail: string;
+  children: string;
+  tone: AgentStatusKind | 'info';
+}
+
+function agentIcon(source: string): string | null {
+  // CLI suffixes describe the client, not a separate agent brand.
+  const brand = source.replace(/(?:[ _-]*(?:cli|console|terminal))$/i, '').trim();
+  if (/\bcodex\b/i.test(brand)) return codexIcon;
+  if (/\bclaude\b/i.test(brand)) return claudeIcon;
+  if (/\bdeepseek\b/i.test(brand)) return deepseekIcon;
+  return null;
+}
+
+// A quiet command is still running. This lease is independent of notification TTLs.
+const WORK_LEASE_MS = 15 * 60_000;
+const HISTORY_MS = 60 * 60_000;
 
 export class AgentCompanionController {
   private readonly bubbleEl: HTMLDivElement | null;
@@ -150,31 +169,41 @@ export class AgentCompanionController {
   private readonly is3DTarget: () => boolean;
   private readonly allowSound: () => boolean;
   private readonly isTypingBlocked?: () => boolean;
+
   private readonly onLayoutChange?: () => void;
+
+  public getActiveSessionCount(): number { return this.sessionRows.size; }
 
   private activeStatus: AgentStatusKind = 'idle';
   private privacyPaused = false;
-  /** Per-session live state; Map preserves insertion order for deterministic grouped stacking. */
-  private readonly bubbles = new Map<string, SessionBubble>();
-  /** One DOM pill per unique (tone, label, text) group so identical sessions merge cleanly (e.g. "Antigravity ×4 · ..."). */
-  private readonly groupEls = new Map<string, HTMLDivElement>();
-  /** Per-session ordering & post-done race guard (#128). */
-  private readonly sessionGuards = new Map<string, SessionGuard>();
-  /** Cap distinct on-screen bubble groups so multi-session stacks never clutter the pet. */
-  private static readonly MAX_BUBBLES = 4;
-  /** Cap tracked live sessions so identical sessions still count accurately up to ×12. */
-  private static readonly MAX_SESSIONS = 12;
+  private autoTypingEnabled = false;
   private autoTyping = false;
   private realUserInputUntil = 0;
   private typeTimer: number | null = null;
   private releaseTimers = new Set<number>();
   private heldVirtualVks = new Set<number>();
+  private ttlTimer: number | null = null;
   private burstRemaining = 0;
   private burstMinDelayMs = 75;
   private burstSpanDelayMs = 90;
   private lastHand: 'L' | 'R' = 'L';
   private lastVirtualVk = 0;
   private lastSoundAt = 0;
+  private readonly pendingPointKeys = new Set<string>();
+  private readonly exitKeys = new Set<string>();
+  private sweep: { key: string; animation: Animation } | null = null;
+  private readonly presentedRows = new Map<string, SessionRow>();
+  private pointTimer: number | null = null;
+  private pointFrame: number | null = null;
+  private highlightTimer: number | null = null;
+  private highlightedRow: HTMLDivElement | null = null;
+  private pointingTarget: AgentCompanionTarget | null = null;
+  private lastPointAt = -Infinity;
+  private pointingUntil = 0;
+  private readonly agents = new Map<string, AgentState>();
+  private readonly seenEvents = new Map<string, number>();
+  private readonly sessionRows = new Map<string, HTMLDivElement>();
+  private notice: { event: AgentCompanionEvent; expiresAt: number } | null = null;
 
   constructor(opts: AgentCompanionOptions) {
     this.bubbleEl = opts.bubbleEl;
@@ -185,212 +214,152 @@ export class AgentCompanionController {
     this.onLayoutChange = opts.onLayoutChange;
   }
 
-  /** Re-sync synthetic typing immediately when entering/leaving fishing or treat feeding. */
+  /** Keep session rows live while the fishing or feeding activity owns the paws. */
   public syncExternalActivityState(): void {
-    this.syncTyping();
+    if (this.isTypingBlocked?.()) this.cancelPointing();
+    this.renderState();
   }
 
   public setPrivacyMode(active: boolean): void {
-    const next = Boolean(active);
-    if (this.privacyPaused === next) return;
-    this.privacyPaused = next;
+    this.privacyPaused = Boolean(active);
     if (this.privacyPaused) {
-      this.releaseAllVirtualKeys();
-      // Hide stack visually during password entry without wiping active session state (#128)
-      this.bubbleEl?.classList.add('hidden');
+      this.stopAutoTyping();
+      this.hideBubble();
     } else {
-      if (this.bubbles.size > 0) {
-        this.bubbleEl?.classList.remove('hidden');
-      }
-      this.syncTyping();
+      this.renderState();
     }
-    this.onLayoutChange?.();
   }
 
-  /** Pause synthetic coding keystrokes briefly so the user's real keyboard/mouse always wins. */
+  /** User preference is a global gate; individual events can still opt out with autoType. */
+  public setAutoTypingEnabled(enabled: boolean): void {
+    if (this.autoTypingEnabled === enabled) return;
+    this.autoTypingEnabled = enabled;
+    this.renderState();
+  }
+
+  /** Real input pauses synthetic typing, but AI notices keep priority over input animations. */
   public notifyRealUserInput(): void {
-    if (!this.autoTyping) return;
-    // Slightly longer than 2D's 2200ms mouse hold so user mouse/keyboard input never fights auto-typing (#128)
     this.realUserInputUntil = performance.now() + 2400;
     this.releaseAllVirtualKeys();
   }
 
   public handleEvent(ev: AgentCompanionEvent): void {
     if (!ev || typeof ev !== 'object') return;
-
-    const sessionKey = (ev.session || ev.source || 'AI').trim() || 'AI';
-    const displayLabel = resolveDisplayLabel(ev.session, ev.source, sessionKey);
-    const nowPerf = performance.now();
-
-    // Out-of-order protection (#128): drop older hook events delivered out-of-sequence by parallel processes
-    let guard = this.sessionGuards.get(sessionKey);
-    if (!guard) {
-      guard = { lastTs: 0, doneAt: 0 };
-      this.sessionGuards.set(sessionKey, guard);
-      if (this.sessionGuards.size > 64) {
-        const oldestKey = this.sessionGuards.keys().next().value as string | undefined;
-        if (oldestKey && oldestKey !== sessionKey && !this.bubbles.has(oldestKey)) {
-          this.sessionGuards.delete(oldestKey);
-        }
-      }
-    }
-    const evTs = typeof ev.ts === 'number' && Number.isFinite(ev.ts) ? ev.ts : 0;
-    if (evTs > 0 && guard.lastTs > 0 && evTs < guard.lastTs) {
-      return;
-    }
-
-    const rawStatus = ev.kind === 'status' ? (ev.status || 'idle').toLowerCase() : '';
-    // Drop late-arriving tool working events that race behind Stop / turn-end (#128)
-    if (
-      ev.kind === 'status' &&
-      rawStatus === 'working' &&
-      Boolean(ev.tool) &&
-      guard.doneAt > 0 &&
-      nowPerf - guard.doneAt < 1500
-    ) {
-      return;
-    }
-    if (evTs > 0) {
-      guard.lastTs = evTs;
-    }
-
-    const typingBlocked = Boolean(this.isTypingBlocked?.());
-    const target = this.privacyPaused || typingBlocked ? null : this.getTarget();
-    const is3d = this.is3DTarget();
+    if (ev.session) ev = { ...ev, sessionId: ev.sessionId || ev.session,
+      sessionName: ev.sessionName || resolveDisplayLabel(ev.session, ev.source, ev.session) };
+    const now = performance.now();
     const ttl = Math.max(1200, Math.min(300_000, ev.ttlMs ?? 6500));
 
-    if (ev.kind === 'action' && ev.action) {
-      this.activeStatus = 'idle';
-      this.dispatchAction(ev.action, target, is3d);
-      if (ev.text) {
-        this.showBubble(sessionKey, displayLabel, ev.text, 'info', 'idle', false, ttl);
+    if (ev.kind === 'action' || ev.kind === 'bubble') {
+      if (!this.privacyPaused && ev.kind === 'action' && ev.action) {
+        if (!this.isTypingBlocked?.()) this.dispatchAction(ev.action, this.getTarget(), this.is3DTarget());
+        if (ev.sound && this.allowSound()) {
+          this.playNoticeThrottled(ev.action === 'angry' ? 'error' : 'done');
+        }
       }
-      if (!this.privacyPaused && ev.sound && this.allowSound()) {
-        this.playNoticeThrottled(ev.action === 'angry' ? 'error' : 'done');
-      }
-      this.syncTyping();
+      this.notice = ev.text ? { event: ev, expiresAt: now + ttl } : null;
+      this.renderState();
       return;
     }
 
-    if (ev.kind === 'bubble') {
-      if (ev.text) {
-        const existing = this.bubbles.get(sessionKey);
-        this.showBubble(
-          sessionKey,
-          displayLabel,
-          ev.text,
-          'info',
-          existing?.status ?? 'idle',
-          existing?.autoType ?? false,
-          ttl,
-        );
-      } else {
-        this.hideBubble(sessionKey);
+    if (ev.kind !== 'status') return;
+    const status = (ev.status || 'idle').toLowerCase() as AgentStatusKind;
+    if (!['working', 'thinking', 'waiting', 'done', 'error', 'idle'].includes(status)) return;
+    // An unidentified child must never finish or replace its parent's task.
+    if (ev.lifecycle?.startsWith('subagent_') && !ev.agentId) return;
+    const key = JSON.stringify([ev.source || 'AI', ev.sessionId || '', ev.agentId || '']);
+    const previous = this.agents.get(key);
+    if (status === 'working' && ev.tool && previous && (previous.status === 'done' || previous.status === 'idle')
+      && now - previous.receivedAt < 1500) return;
+    const sessionEnd = this.agents.get(JSON.stringify([ev.source || 'AI', ev.sessionId || '', '']));
+    if (sessionEnd?.event.lifecycle === 'session_end' && ev.ts && sessionEnd.event.ts
+      && ev.ts < sessionEnd.event.ts) return;
+    if (previous && ev.ts && previous.event.ts && ev.ts < previous.event.ts) return;
+    for (const [id, receivedAt] of this.seenEvents) {
+      if (now - receivedAt > HISTORY_MS) this.seenEvents.delete(id);
+    }
+    if (ev.eventId) {
+      const eventKey = JSON.stringify([key, ev.eventId]);
+      if (this.seenEvents.has(eventKey)) return;
+      this.seenEvents.set(eventKey, now);
+    }
+    // Keep recent terminal records as ordering/deduplication tombstones.
+    for (const [id, state] of this.agents) {
+      if (state.expiresAt <= now && now - state.receivedAt > HISTORY_MS) this.agents.delete(id);
+    }
+    if (ev.lifecycle === 'session_end' && ev.sessionId) {
+      for (const state of this.agents.values()) {
+        if (state.event.source === ev.source && state.event.sessionId === ev.sessionId
+          && (!ev.ts || !state.event.ts || state.event.ts <= ev.ts)) {
+          state.expiresAt = now;
+          state.event = { ...state.event, ts: ev.ts };
+        }
       }
-      this.syncTyping();
+    }
+    const duplicateTerminal = previous?.status === status && ['done', 'error', 'idle'].includes(status);
+    const expiresAt = status === 'waiting' ? Infinity
+      : status === 'working' || status === 'thinking' ? now + WORK_LEASE_MS
+      : now + (status === 'idle' && !ev.text ? 0 : Math.max(1200, Math.min(300_000,
+        ev.ttlMs ?? (status === 'error' ? 8500 : status === 'idle' ? 3200 : 6500))));
+    const state: AgentState = {
+      event: { ...ev, sessionName: ev.sessionName?.trim() || previous?.event.sessionName }, status, receivedAt: now,
+      isChild: Boolean(ev.parentAgentId || ev.lifecycle?.startsWith('subagent_') || previous?.isChild),
+      expiresAt: duplicateTerminal ? previous.expiresAt : expiresAt,
+    };
+    this.agents.set(key, state);
+    this.renderState(previous?.status !== status ? state : undefined, state);
+  }
+
+  private renderState(changed?: AgentState, updated?: AgentState): void {
+    this.clearTtlTimer();
+    const now = performance.now();
+    const states = [...this.agents.values()].filter(s => s.expiresAt > now);
+    if (this.notice && this.notice.expiresAt <= now) this.notice = null;
+    const running = states.filter(s => s.status === 'working' || s.status === 'thinking');
+    const waiting = states.filter(s => s.status === 'waiting');
+    const errors = states.filter(s => s.status === 'error');
+    const done = states.filter(s => s.status === 'done');
+    // Stable insertion order avoids switching focus on every parallel tool call.
+    const selected = waiting[0] || errors[0] || running.find(s => s.status === 'working')
+      || running[0] || done[0] || states[0];
+    this.activeStatus = selected?.status ?? 'idle';
+    const deadlines = states.map(s => s.expiresAt).filter(Number.isFinite);
+    if (this.notice) deadlines.push(this.notice.expiresAt);
+    if (deadlines.length) {
+      this.ttlTimer = window.setTimeout(() => this.renderState(), Math.max(1, Math.min(...deadlines) - now));
+    }
+    if (this.privacyPaused) {
+      this.stopAutoTyping();
+      this.hideBubble();
       return;
     }
-
-    const status = (rawStatus || 'idle') as AgentStatusKind;
-    this.activeStatus = status;
-
-    switch (status) {
-      case 'working': {
-        guard.doneAt = 0;
-        const wantAutoType = ev.autoType !== false;
-        this.showBubble(
-          sessionKey,
-          displayLabel,
-          ev.text || '写代码中…',
-          'working',
-          'working',
-          wantAutoType,
-          ev.ttlMs ?? 180_000,
-        );
-        break;
-      }
-      case 'thinking': {
-        guard.doneAt = 0;
-        const wantAutoType = Boolean(ev.autoType);
-        target?.triggerCuriousDemo(is3d ? 2.6 : 2600);
-        this.showBubble(
-          sessionKey,
-          displayLabel,
-          ev.text || '思考中…',
-          'thinking',
-          'thinking',
-          wantAutoType,
-          ev.ttlMs ?? 180_000,
-        );
-        break;
-      }
-      case 'waiting': {
-        guard.doneAt = 0;
-        target?.triggerCuriousDemo(is3d ? 4.2 : 4200);
-        this.showBubble(
-          sessionKey,
-          displayLabel,
-          ev.text || '等你确认操作',
-          'waiting',
-          'waiting',
-          false,
-          ev.ttlMs ?? 180_000,
-        );
-        if (!this.privacyPaused && ev.sound !== false && this.allowSound()) {
-          this.playNoticeThrottled('waiting');
-        }
-        break;
-      }
-      case 'done': {
-        guard.doneAt = nowPerf;
-        if (target?.triggerHappyDemo) {
-          target.triggerHappyDemo(is3d ? 2.8 : 2800);
-        } else {
-          target?.triggerCuriousDemo(is3d ? 2.2 : 2200);
-        }
-        this.showBubble(
-          sessionKey,
-          displayLabel,
-          ev.text || '任务完成！',
-          'done',
-          'done',
-          false,
-          ev.ttlMs ?? 6_500,
-        );
-        if (!this.privacyPaused && ev.sound !== false && this.allowSound()) {
-          this.playNoticeThrottled('done');
-        }
-        break;
-      }
-      case 'error': {
-        target?.triggerCrossDemo();
-        this.showBubble(
-          sessionKey,
-          displayLabel,
-          ev.text || '任务出错了',
-          'error',
-          'error',
-          false,
-          ev.ttlMs ?? 8_500,
-        );
-        if (!this.privacyPaused && ev.sound !== false && this.allowSound()) {
-          this.playNoticeThrottled('error');
-        }
-        break;
-      }
-      default: {
-        guard.doneAt = nowPerf;
-        if (ev.text) {
-          this.showBubble(sessionKey, displayLabel, ev.text, 'info', 'idle', false, ev.ttlMs ?? 3_200);
-        } else {
-          this.hideBubble(sessionKey);
-        }
-        break;
-      }
+    if (this.autoTypingEnabled && !this.isTypingBlocked?.()
+      && running.some(s => s.status === 'working' ? s.event.autoType !== false : s.event.autoType)) {
+      this.startAutoTyping();
+    } else {
+      this.stopAutoTyping();
     }
-
-    // Reconcile pet typing animation across all live sessions (OR logic)
-    this.syncTyping();
+    this.renderSessionRows(now, updated);
+    if (!changed) return;
+    const target = this.isTypingBlocked?.() ? null : this.getTarget();
+    const is3d = this.is3DTarget();
+    const status = changed.status;
+    const parentFinished = [...this.agents.values()].some(s => !s.isChild && s.status === 'done'
+      && s.event.source === changed.event.source && s.event.sessionId === changed.event.sessionId);
+    const celebrate = status === 'done' && (!changed.isChild || parentFinished)
+      && !running.length && !waiting.length && !errors.length;
+    if (celebrate) {
+      if (target?.triggerHappyDemo) target.triggerHappyDemo(is3d ? 2.8 : 2800);
+      else target?.triggerCuriousDemo(is3d ? 2.2 : 2200);
+    } else if (status === 'error') {
+      target?.triggerCrossDemo();
+    } else if (status === 'waiting' || (status === 'thinking' && !this.autoTyping)) {
+      target?.triggerCuriousDemo(is3d ? 4.2 : 4200);
+    }
+    if ((celebrate || status === 'waiting' || status === 'error')
+      && changed.event.sound !== false && this.allowSound()) {
+      this.playNoticeThrottled(celebrate ? 'done' : status as 'waiting' | 'error');
+    }
   }
 
   private dispatchAction(
@@ -543,7 +512,7 @@ export class AgentCompanionController {
       if (!this.autoTyping) return;
 
       const now = performance.now();
-      if (this.privacyPaused || this.isTypingBlocked?.() || now < this.realUserInputUntil) {
+      if (this.privacyPaused || this.isTypingBlocked?.() || now < this.realUserInputUntil || now < this.pointingUntil) {
         this.scheduleNextVirtualKey(260);
         return;
       }
@@ -580,237 +549,340 @@ export class AgentCompanionController {
     }, delayMs);
   }
 
-  /** Reconcile orphan DOM bubble nodes that are no longer tracked in `this.groupEls`. */
-  private pruneOrphans(): void {
-    const host = this.bubbleEl;
-    if (!host) return;
-    const live = new Set<HTMLElement>(this.groupEls.values());
-    for (const el of Array.from(host.querySelectorAll<HTMLElement>('.agent-bubble'))) {
-      if (!live.has(el) && !el.classList.contains('leaving')) el.remove();
+  private renderSessionRows(now: number, updated?: AgentState, presentKey?: string): void {
+    const el = this.bubbleEl;
+    if (!el) return;
+    const groups = new Map<string, AgentState[]>();
+    // Include tombstones in ordering so a parent's expiry cannot move its active children.
+    for (const state of this.agents.values()) {
+      const ev = state.event;
+      const key = JSON.stringify([ev.source || 'AI', ev.sessionId || '', ev.sessionId ? '' : ev.agentId || '']);
+      if (!groups.has(key)) groups.set(key, []);
+      if (state.expiresAt > now) groups.get(key)!.push(state);
     }
-  }
-
-  private createBubbleEl(groupKey: string): HTMLDivElement {
-    const el = document.createElement('div');
-    el.className = 'agent-bubble';
-    el.dataset.tone = 'info';
-    el.dataset.session = groupKey;
-    const text = document.createElement('span');
-    text.className = 'agent-bubble-text';
-    el.append(text);
-    return el;
-  }
-
-  private enforceCap(keepKey: string): void {
-    const max = AgentCompanionController.MAX_SESSIONS;
-    while (this.bubbles.size > max) {
-      const oldest = this.bubbles.keys().next().value as string | undefined;
-      if (!oldest || oldest === keepKey) break;
-      this.removeBubble(oldest, false);
+    const defaults: Record<AgentStatusKind, string> = {
+      working: '写代码中…', thinking: '思考中…', waiting: '等你确认操作',
+      done: '任务完成！', error: '任务出错了', idle: '待命中',
+    };
+    const rows: SessionRow[] = [];
+    const updatedEvent = updated?.event;
+    const updatedKey = updatedEvent ? JSON.stringify([
+      updatedEvent.source || 'AI', updatedEvent.sessionId || '',
+      updatedEvent.sessionId ? '' : updatedEvent.agentId || '',
+    ]) : null;
+    for (const [key, states] of groups) {
+      if (!states.length) continue;
+      const ordered = [...states.filter(s => !s.isChild), ...states.filter(s => s.isChild)];
+      const selected = ordered.find(s => s.status === 'waiting')
+        || ordered.find(s => s.status === 'error')
+        || ordered.find(s => s.status === 'working')
+        || ordered.find(s => s.status === 'thinking') || ordered[0];
+      const ev = selected.event;
+      const identity = ev.sessionId || ev.agentId;
+      const children = states.filter(s => s.isChild);
+      const counts = [
+        [children.filter(s => s.status === 'working' || s.status === 'thinking').length, '处理中'],
+        [children.filter(s => s.status === 'waiting').length, '待确认'],
+        [children.filter(s => s.status === 'error').length, '出错'],
+        [children.filter(s => s.status === 'done').length, '完成'],
+      ].filter(([count]) => count).map(([count, label]) => `${count} 个${label}`);
+      rows.push({
+        key,
+        source: ev.source || 'AI',
+        label: ordered.find(s => !s.isChild && s.event.sessionName)?.event.sessionName
+          || ev.sessionName || (identity ? `会话 · ${identity.slice(-6)}` : '未命名会话'),
+        detail: `${selected.isChild ? '子任务：' : ''}${ev.text || defaults[selected.status]}`,
+        children: counts.length ? `子任务 · ${counts.join(' · ')}` : '',
+        tone: selected.status === 'idle' ? 'info' : selected.status,
+      });
     }
-  }
-
-  private armTtl(entry: SessionBubble, ms: number): void {
-    if (entry.ttlTimer !== null) {
-      window.clearTimeout(entry.ttlTimer);
-      entry.ttlTimer = null;
+    // Hold each changed row at its last presented content until its gesture can start.
+    const desiredKeys = new Set(rows.map(row => row.key));
+    const gesturesBlocked = Boolean(this.isTypingBlocked?.());
+    for (const key of this.pendingPointKeys) {
+      if (!desiredKeys.has(key) && !this.presentedRows.has(key)) this.pendingPointKeys.delete(key);
     }
-    const ttl = Math.max(600, Math.min(300_000, ms));
-    entry.ttlTimer = window.setTimeout(() => {
-      entry.ttlTimer = null;
-      this.removeBubble(entry.key, true);
-    }, ttl);
-  }
-
-  private renderGroupedBubbles(animateRemoved: boolean): void {
-    const host = this.bubbleEl;
-    if (!host) return;
-    this.pruneOrphans();
-
-    const groups = new Map<
-      string,
-      { groupKey: string; label: string; text: string; tone: BubbleTone; count: number }
-    >();
-    for (const b of this.bubbles.values()) {
-      const groupKey = `${b.tone}\0${b.label}\0${b.text}`;
-      const prev = groups.get(groupKey);
-      if (prev) {
-        prev.count += 1;
-      } else {
-        groups.set(groupKey, {
-          groupKey,
-          label: b.label,
-          text: b.text,
-          tone: b.tone,
-          count: 1,
-        });
-      }
-    }
-
-    const activeList = Array.from(groups.values()).slice(-AgentCompanionController.MAX_BUBBLES);
-    const activeKeys = new Set(activeList.map((g) => g.groupKey));
-
-    for (const [gKey, el] of [...this.groupEls.entries()]) {
-      if (!activeKeys.has(gKey)) {
-        this.groupEls.delete(gKey);
-        if (animateRemoved) {
-          el.classList.add('leaving');
-          window.setTimeout(() => {
-            el.remove();
-            this.onLayoutChange?.();
-          }, 180);
-        } else {
-          el.remove();
+    for (const [key, previous] of this.presentedRows) {
+      if (desiredKeys.has(key)) {
+        if (this.exitKeys.delete(key)) {
+          if (this.sweep?.key === key) this.stopSweep();
+          this.pendingPointKeys.add(key);
         }
+        continue;
       }
+      if (gesturesBlocked) {
+        this.presentedRows.delete(key);
+        continue;
+      }
+      if (!this.exitKeys.has(key)) {
+        this.exitKeys.add(key);
+        this.pendingPointKeys.add(key);
+      }
+      // Keep the departing row in its existing slot until the wipe finishes.
+      const slot = Array.from(el.children).indexOf(this.sessionRows.get(key)!);
+      rows.splice(Math.max(0, slot), 0, previous);
     }
-
-    for (const g of activeList) {
-      let el = this.groupEls.get(g.groupKey);
-      if (el) {
-        el.classList.remove('leaving');
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const item = rows[index];
+      const previous = this.presentedRows.get(item.key);
+      const changed = !previous || previous.tone !== item.tone || previous.label !== item.label || previous.source !== item.source
+        || previous.detail !== item.detail || previous.children !== item.children;
+      if (!gesturesBlocked && item.key !== presentKey && changed && item.key === updatedKey) {
+        this.pendingPointKeys.add(item.key);
+      }
+      if (item.key !== presentKey && this.pendingPointKeys.has(item.key)) {
+        if (previous) rows[index] = previous;
+        else rows.splice(index, 1);
       } else {
-        el = this.createBubbleEl(g.groupKey);
-        host.appendChild(el);
-        this.groupEls.set(g.groupKey, el);
-      }
-
-      const icon =
-        g.tone === 'working'
-          ? '💻'
-          : g.tone === 'thinking'
-            ? '🧠'
-            : g.tone === 'waiting'
-              ? '⏳'
-              : g.tone === 'done'
-                ? '✅'
-                : g.tone === 'error'
-                  ? '❌'
-                  : '🐾';
-      const hasLabel = Boolean(g.label && g.label !== 'AI' && g.label !== 'MCP');
-      const formatted = hasLabel
-        ? `${icon} ${g.label}${g.count > 1 ? ` ×${g.count}` : ''} · ${g.text}`
-        : `${icon} ${g.count > 1 ? `×${g.count} ` : ''}${g.text}`;
-
-      el.dataset.tone = g.tone;
-      const textEl = el.querySelector('.agent-bubble-text') as HTMLSpanElement | null;
-      if (textEl && textEl.textContent !== formatted) {
-        textEl.textContent = formatted;
+        this.presentedRows.set(item.key, item);
       }
     }
-
-    if (this.bubbles.size === 0 || this.privacyPaused) {
-      host.classList.add('hidden');
-    } else {
-      host.classList.remove('hidden');
+    this.queueNextPoint();
+    // A returning session gets a new slot after its previous row has disappeared.
+    const visibleOrder = new Map(Array.from(this.sessionRows.keys(), (key, index) => [key, index]));
+    rows.sort((a, b) => Number(b.tone === 'done') - Number(a.tone === 'done')
+      || (visibleOrder.get(a.key) ?? visibleOrder.size) - (visibleOrder.get(b.key) ?? visibleOrder.size));
+    if (this.notice) {
+      rows.push({ key: 'notice', source: this.notice.event.source || 'AI',
+        label: this.notice.event.sessionName || '通知',
+        detail: this.notice.event.text!, children: '', tone: 'info' });
     }
+    // FLIP from the current visual position, including any in-flight reorder animation.
+    const previousRects = new Map<HTMLDivElement, DOMRect>();
+    if (!el.classList.contains('hidden')) {
+      for (const row of this.sessionRows.values()) previousRects.set(row, row.getBoundingClientRect());
+    }
+    this.cancelRowMoves();
+    const keys = new Set(rows.map(row => row.key));
+    for (const [key, row] of this.sessionRows) {
+      if (!keys.has(key)) {
+        row.remove();
+        this.sessionRows.delete(key);
+      }
+    }
+    const animateRows = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    rows.forEach((item, index) => {
+      let row = this.sessionRows.get(item.key);
+      const isNew = !row;
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'agent-session';
+        row.dataset.session = item.key;
+        const main = document.createElement('div');
+        main.className = 'agent-session-main';
+        const icon = document.createElement('span');
+        icon.className = 'agent-source-icon';
+        icon.setAttribute('role', 'img');
+        const name = document.createElement('span');
+        name.className = 'agent-session-name';
+        const separator = document.createElement('span');
+        separator.textContent = ' · ';
+        separator.setAttribute('aria-hidden', 'true');
+        const detail = document.createElement('span');
+        detail.className = 'agent-session-detail';
+        main.append(icon, name, separator, detail);
+        const children = document.createElement('div');
+        children.className = 'agent-session-children';
+        row.append(main, children);
+        this.sessionRows.set(item.key, row);
+      }
+      const main = row.firstElementChild!;
+      const icon = main.children[0] as HTMLSpanElement;
+      const iconUrl = agentIcon(item.source);
+      row.dataset.tone = item.tone;
+      icon.classList.toggle('agent-source-logo', Boolean(iconUrl) && iconUrl !== codexIcon);
+      icon.classList.toggle('agent-source-app-icon', iconUrl === codexIcon);
+      icon.style.setProperty('--agent-icon', iconUrl ? `url("${iconUrl}")` : 'none');
+      icon.textContent = iconUrl ? '' : '💻';
+      icon.setAttribute('aria-label', item.source);
+      if (main.children[1].textContent !== item.label) main.children[1].textContent = item.label;
+      if (main.children[3].textContent !== item.detail) main.children[3].textContent = item.detail;
+      if (row.lastElementChild!.textContent !== item.children) row.lastElementChild!.textContent = item.children;
+      row.title = [item.source, `${item.label}：${item.detail}`, item.children].filter(Boolean).join('\n');
+      if (el.children[index] !== row) el.insertBefore(row, el.children[index] || null);
+      // Explicit creation-only animation cannot restart when a highlight ends or a row moves.
+      if (isNew && animateRows && (item.key === 'notice' || item.key !== presentKey)) {
+        const animation = row.animate([
+          { opacity: 0, transform: 'translateY(-4px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ], { duration: 180, easing: 'ease-out' });
+        animation.id = 'agent-row-enter';
+      }
+    });
+    if (!rows.length) {
+      // A new row may be waiting for the previous gesture; keep its presentation queued.
+      if (this.pendingPointKeys.size) el.classList.add('hidden');
+      else this.hideBubble();
+      return;
+    }
+    el.classList.remove('hidden');
     this.onLayoutChange?.();
+    if (animateRows) {
+      const moves = [...previousRects].filter(([row]) => row.isConnected).map(([row, before]) => {
+        const after = row.getBoundingClientRect();
+        return { row, dx: before.left - after.left, dy: before.top - after.top };
+      });
+      for (const { row, dx, dy } of moves) {
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+        // Individual translate composes with the entry transform and pointing highlight.
+        const animation = row.animate([
+          { translate: `${dx}px ${dy}px` }, { translate: '0px 0px' },
+        ], { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+        animation.id = 'agent-row-move';
+      }
+    }
   }
 
-  private showBubble(
-    key: string,
-    label: string,
-    text: string,
-    tone: BubbleTone,
-    status: AgentStatusKind,
-    autoType: boolean,
-    ttlMs: number,
-  ): void {
+  private cancelRowMoves(): void {
+    for (const row of this.sessionRows.values()) {
+      for (const animation of row.getAnimations()) {
+        if (animation.id === 'agent-row-move') animation.cancel();
+      }
+    }
+  }
+
+  /** Publish text, start the paw, and highlight together before the next browser paint. */
+  private queueNextPoint(minDelayMs = 0): void {
+    if (!this.pendingPointKeys.size || this.pointTimer !== null || this.pointFrame !== null) return;
+    const delay = Math.max(minDelayMs, this.lastPointAt + 1600 - performance.now());
+    this.pointTimer = window.setTimeout(() => {
+      this.pointTimer = null;
+      this.pointFrame = requestAnimationFrame(() => {
+        this.pointFrame = null;
+        if (this.privacyPaused) return;
+        // Refresh expiry and coalesced content before selecting the next pending session.
+        this.renderSessionRows(performance.now());
+        if (this.pointTimer !== null) window.clearTimeout(this.pointTimer);
+        this.pointTimer = null;
+        const key = this.pendingPointKeys.values().next().value;
+        if (!key) return;
+        const target = this.getTarget();
+        if (!target) {
+          this.queueNextPoint(200);
+          return;
+        }
+        this.releaseAllVirtualKeys();
+        this.pointingTarget?.cancelPointing();
+        const gesture = this.exitKeys.has(key) ? 'dismiss' : this.sessionRows.has(key) ? 'point' : 'reveal';
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const rowRect = () => {
+          const row = this.sessionRows.get(key);
+          if (!row?.isConnected || this.privacyPaused || this.bubbleEl?.classList.contains('hidden')) return null;
+          const rect = row.getBoundingClientRect();
+          return rect.width && rect.height ? rect : null;
+        };
+        const started = gesture === 'point' ? target.triggerPointAt(() => {
+          const rect = rowRect();
+          return rect && { x: rect.left + rect.width * 0.7, y: rect.bottom };
+        }, POINT_DURATION_MS, 'notification') : triggerSweep(target, () => {
+          const rect = rowRect();
+          if (!rect) return null;
+          const left = { x: rect.left, y: rect.bottom };
+          const right = { x: rect.right, y: rect.bottom };
+          return gesture === 'reveal' ? { from: left, to: right } : { from: right, to: left };
+        }, {
+          durationMs: POINT_DURATION_MS, priority: 'notification',
+          onProgress: progress => {
+            const row = this.sessionRows.get(key);
+            const hidden = gesture === 'reveal' ? 1 - progress : progress;
+            if (row && !reduced) row.style.clipPath = `inset(0 ${hidden * 100}% 0 0 round 12px)`;
+          },
+        });
+        if (started === false) {
+          // Retry as one presentation if the renderer is temporarily unavailable.
+          this.queueNextPoint(200);
+          return;
+        }
+        this.pointingTarget = target;
+        this.lastPointAt = performance.now();
+        this.pointingUntil = this.lastPointAt + POINT_DURATION_MS;
+        this.pendingPointKeys.delete(key);
+        this.renderSessionRows(this.lastPointAt, undefined, key);
+        const targetRow = this.sessionRows.get(key);
+        if (!targetRow) return;
+        if (gesture !== 'point') {
+          const hidden = 'inset(0 100% 0 0 round 12px)';
+          const visible = 'inset(0 0% 0 0 round 12px)';
+          if (!reduced) targetRow.style.clipPath = gesture === 'reveal' ? hidden : visible;
+          const animation = targetRow.animate([], { duration: POINT_DURATION_MS });
+          this.sweep = { key, animation };
+          animation.onfinish = () => {
+            this.stopSweep();
+            if (gesture === 'dismiss' && this.exitKeys.delete(key)) {
+              this.presentedRows.delete(key);
+              this.renderSessionRows(performance.now());
+            }
+          };
+        }
+        this.highlightedRow?.classList.remove('agent-session-pointing');
+        if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);
+        // Restart even when this row's previous gesture was interrupted.
+        void targetRow.offsetWidth;
+        this.highlightedRow = targetRow;
+        targetRow.classList.add('agent-session-pointing');
+        this.highlightTimer = window.setTimeout(() => {
+          targetRow.classList.remove('agent-session-pointing');
+          this.highlightedRow = null;
+          this.highlightTimer = null;
+        }, POINT_DURATION_MS);
+      });
+    }, delay);
+  }
+
+  private stopSweep(): void {
+    if (!this.sweep) return;
+    const row = this.sessionRows.get(this.sweep.key);
+    if (row) row.style.clipPath = '';
+    this.sweep.animation.onfinish = null;
+    this.sweep.animation.cancel();
+    this.sweep = null;
+  }
+
+  private cancelPointing(): void {
+    this.stopSweep();
+    for (const key of this.exitKeys) this.presentedRows.delete(key);
+    this.exitKeys.clear();
+    if (this.pointTimer !== null) window.clearTimeout(this.pointTimer);
+    if (this.pointFrame !== null) cancelAnimationFrame(this.pointFrame);
+    if (this.highlightTimer !== null) window.clearTimeout(this.highlightTimer);
+    this.pointTimer = this.pointFrame = this.highlightTimer = null;
+    this.pendingPointKeys.clear();
+    this.highlightedRow?.classList.remove('agent-session-pointing');
+    this.highlightedRow = null;
+    this.pointingTarget?.cancelPointing();
+    this.pointingTarget = null;
+    this.pointingUntil = 0;
+  }
+
+  private hideBubble(): void {
+    this.cancelPointing();
+    this.cancelRowMoves();
     if (!this.bubbleEl) return;
-
-    let entry = this.bubbles.get(key);
-    if (!entry) {
-      entry = { key, label, text, tone, status, autoType, ttlTimer: null };
-      this.bubbles.set(key, entry);
-      this.enforceCap(key);
-    } else {
-      entry.label = label;
-      entry.text = text;
-      entry.tone = tone;
-      entry.status = status;
-      entry.autoType = autoType;
-    }
-
-    this.armTtl(entry, ttlMs);
-    this.renderGroupedBubbles(false);
-  }
-
-  private removeBubble(key: string, animate: boolean): void {
-    const entry = this.bubbles.get(key);
-    if (!entry) return;
-    if (entry.ttlTimer !== null) {
-      window.clearTimeout(entry.ttlTimer);
-      entry.ttlTimer = null;
-    }
-    this.bubbles.delete(key);
-    if (this.bubbles.size === 0) {
-      this.activeStatus = 'idle';
-    }
-    this.syncTyping();
-    this.renderGroupedBubbles(animate);
-  }
-
-  private hideBubble(key?: string): void {
-    if (key) {
-      this.removeBubble(key, true);
-      return;
-    }
-    for (const entry of this.bubbles.values()) {
-      if (entry.ttlTimer !== null) {
-        window.clearTimeout(entry.ttlTimer);
-        entry.ttlTimer = null;
-      }
-    }
-    this.bubbles.clear();
-    for (const el of this.groupEls.values()) {
-      el.remove();
-    }
-    this.groupEls.clear();
-    this.activeStatus = 'idle';
-    this.bubbleEl?.classList.add('hidden');
+    this.bubbleEl.classList.add('hidden');
     this.onLayoutChange?.();
   }
 
-  /** OR logic across live sessions: keep typing animation active as long as any session wants it. */
-  private syncTyping(): void {
-    if (this.privacyPaused || this.isTypingBlocked?.()) {
-      this.stopAutoTyping();
-      return;
-    }
-    let anyAutoTyping = false;
-    for (const b of this.bubbles.values()) {
-      if (b.autoType && (b.status === 'working' || b.status === 'thinking')) {
-        anyAutoTyping = true;
-        break;
-      }
-    }
-    if (anyAutoTyping) {
-      this.startAutoTyping();
-    } else {
-      this.stopAutoTyping();
+  private clearTtlTimer(): void {
+    if (this.ttlTimer !== null) {
+      window.clearTimeout(this.ttlTimer);
+      this.ttlTimer = null;
     }
   }
 
   public getStatus(): AgentStatusKind {
-    for (const b of this.bubbles.values()) {
-      if (b.status === 'working') return 'working';
-    }
-    for (const b of this.bubbles.values()) {
-      if (b.status === 'waiting') return 'waiting';
-    }
-    for (const b of this.bubbles.values()) {
-      if (b.status === 'thinking') return 'thinking';
-    }
     return this.activeStatus;
   }
 
-  public getActiveSessionCount(): number {
-    return this.bubbles.size;
-  }
-
   public dispose(): void {
+    this.clearTtlTimer();
     this.stopAutoTyping();
     this.hideBubble();
-    this.sessionGuards.clear();
+    this.agents.clear();
+    this.seenEvents.clear();
+    for (const row of this.sessionRows.values()) row.remove();
+    this.sessionRows.clear();
+    this.presentedRows.clear();
+    this.notice = null;
+    this.activeStatus = 'idle';
   }
 }

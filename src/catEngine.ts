@@ -1,3 +1,5 @@
+import { PointingAction, type PointingSample, type PointTarget, type PawGesture, type PointingPriority, type PointTargetSource } from './pointingAction';
+import { PawForeground } from './pawForeground';
 import {
   KEYBOARD_LAYOUTS,
   getKeyboardLayout,
@@ -113,7 +115,7 @@ interface SmearFrame {
 export type CatHitZone = 'nose' | 'chin' | 'tail' | 'head' | 'body' | null;
 export type PeekEdge = 'none' | 'left' | 'right';
 
-type PawMode = 'idle' | 'curled' | 'poke' | 'mouse' | 'gamepad' | 'privacy' | 'groom' | 'stretch' | 'knead' | 'scruff' | 'peek' | 'treat';
+type PawMode = 'idle' | 'curled' | 'poke' | 'mouse' | 'gamepad' | 'privacy' | 'groom' | 'stretch' | 'knead' | 'scruff' | 'peek' | 'treat' | 'point';
 
 interface PawState {
   side: 'left' | 'right';
@@ -459,6 +461,7 @@ export class KuroCatEngine {
   }
 
   public setPrivacyMode(active: boolean): void {
+    if (active) this.cancelPointing();
     this.wakeAction();
     this.privacyMode = active;
     this.dafeiyu.onPrivacyModeChanged(active);
@@ -1108,7 +1111,7 @@ export class KuroCatEngine {
 
     const layout = getKeyboardLayout(this.keyboardLayout);
     const isCatFacing = this.keyboardOrientation === 'cat';
-    const isCompactWide = this.keyboardLayout === '108' || this.keyboardLayout === '98';
+    const isCompactWide = this.keyboardLayout === '108' || this.keyboardLayout === '87' || this.keyboardLayout === '98';
     const rowH = innerH / layout.totalRows;
     const unitW = innerW / layout.totalUnits;
     const gap = isCompactWide ? 0.85 : 0.9;
@@ -1210,7 +1213,7 @@ export class KuroCatEngine {
   }
 
   private getDafeiyuPivotX(): number {
-    return this.keyboardLayout === '108' ? 268 : this.keyboardLayout === '98' ? 232 : 192;
+    return this.keyboardLayout === '108' ? 268 : this.keyboardLayout === '87' ? 228 : this.keyboardLayout === '98' ? 232 : 192;
   }
 
   private computePeekTransform2D(): { tx: number; ty: number; rot: number; pivotX: number; pivotY: number } {
@@ -1712,6 +1715,19 @@ export class KuroCatEngine {
       this.kbTiltRad = (2.4 * Math.PI) / 180;
       this.mouseBaseX = isBigFish ? 54 : 46;
       this.mouseBaseY = isBigFish ? 332 : 342;
+    } else if (this.keyboardLayout === '87') {
+      this.logicalW = 480;
+      this.logicalH = 456;
+      this.catCenterX = 238;
+      this.catTopY = 66;
+      this.catBaseY = 292;
+      this.kbCenterX = 250;
+      this.kbCenterY = 356;
+      this.kbWidth = 322;
+      this.kbHeight = 96;
+      this.kbTiltRad = (2.4 * Math.PI) / 180;
+      this.mouseBaseX = isBigFish ? 54 : 46;
+      this.mouseBaseY = isBigFish ? 332 : 342;
     } else if (this.keyboardLayout === '98') {
       this.logicalW = 480;
       this.logicalH = 450;
@@ -1772,6 +1788,7 @@ export class KuroCatEngine {
   }
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
+    this.cancelPointing();
     if (breedId !== 'dafeiyu' && this.catBreed === 'dafeiyu') {
       this.dafeiyu.releaseSprites();
     }
@@ -1981,11 +1998,12 @@ export class KuroCatEngine {
       privacyTypingAt: this.privacyTypingAt,
       is108: this.keyboardLayout === '108',
       keyboardLayout: this.keyboardLayout,
+      pointing: this.pointSample ? { ...this.pointSample, point: this.pointToLogical(this.pointSample.point) } : null,
       peekAmount: Math.max(0, Math.min(1, this.peekAmount)),
     };
   }
 
-  // Dynamic logical proportions (65% compact = 420x440; 108-key full-size = 540x456)
+  // Dynamic logical proportions (65% = 420x440; 87 TKL = 480x456; 108-key = 540x456)
   private logicalW = 420;
   private logicalH = 440;
   private catCenterX = 196;
@@ -2225,6 +2243,9 @@ export class KuroCatEngine {
   // Paws & continuous held-key tracking (Fixes #3)
   private leftPaw: PawState;
   private rightPaw: PawState;
+  private readonly foreground = new PawForeground();
+  private readonly pointing = new PointingAction();
+  private pointSample: PointingSample | null = null;
   private lastSpacePaw: 'left' | 'right' = 'left';
   private heldKeys = new Map<
     number,
@@ -2377,6 +2398,7 @@ export class KuroCatEngine {
   }
 
   public stop(): void {
+    this.cancelPointing();
     this.running = false;
     this.hibernated = false;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
@@ -2445,6 +2467,7 @@ export class KuroCatEngine {
     this.fishing2dHook = hook;
     this.fishing2dPose = null;
     if (hook) {
+      this.cancelPointing();
       this.petEnergy = 0;
       this.squintAmount = 0;
       this.chinScratchEnergy = 0;
@@ -2940,6 +2963,7 @@ export class KuroCatEngine {
 
   /** Interactive demo trigger: immediately curls into sleepy loaf with floating Zzz! */
   public triggerSleepDemo(): void {
+    this.cancelPointing();
     const now = performance.now();
     this.wakeAction(now);
     this.isCross = false;
@@ -2988,9 +3012,37 @@ export class KuroCatEngine {
 
   /** AI Companion trigger: playful single tail pat on Enter/Space. */
   public triggerTailPatDemo(): void {
+    this.cancelPointing();
     const vk = 0x0d;
     this.onKeyDown(vk, false);
     window.setTimeout(() => this.onKeyUp(vk), 170);
+  }
+
+  /** Reusable right-paw gesture. Coordinates are viewport CSS pixels, not keyboard units. */
+  public triggerPointAt(target: PointTargetSource, durationMs?: number, priority: PointingPriority = 'normal', gesture: PawGesture = 'point'): boolean {
+    if (this.fishing2dHook || this.privacyMode || (priority === 'normal'
+      && (this.heldKeys.size > 0 || this.mouseLeftDown || this.mouseRightDown || this.mouseMiddleDown))) return false;
+    const now = performance.now();
+    this.wakeCat(now, 'gentle');
+    this.wakeAt = -10000;
+    this.pointing.start(target, durationMs, now, priority, gesture);
+    this.wakeAction(now);
+    return true;
+  }
+
+  public cancelPointing(): void {
+    this.pointing.cancel();
+    this.pointSample = null;
+    this.foreground.clear();
+  }
+
+  private pointToLogical(point: PointTarget): Vec2 {
+    const rect = this.canvas.getBoundingClientRect();
+    const view = this.getViewportTransform();
+    return {
+      x: ((point.x - rect.left) * this.canvas.width / Math.max(1, rect.width) - view.offsetX) / Math.max(0.001, view.uniformScale),
+      y: ((point.y - rect.top) * this.canvas.height / Math.max(1, rect.height) - view.offsetY) / Math.max(0.001, view.uniformScale),
+    };
   }
 
   private startIdleVignette(kind: IdleFidget['kind'], dur: number, side: -1 | 1 = Math.random() < 0.5 ? -1 : 1): void {
@@ -3200,7 +3252,7 @@ export class KuroCatEngine {
     const u = Math.max(0, Math.min(1, 1 - t)); // 0 at hips, 1 at head
     const shearCurve = u * u * (3 - 2 * u); // smoothstep from hips up to head!
     // Measured mouse-lean shift (-46px at head) + lively typing left-right body/head sway (+-25px)!
-    const leanAmp = this.keyboardLayout === '108' ? 76 : this.keyboardLayout === '98' ? 62 : 46;
+    const leanAmp = this.keyboardLayout === '108' ? 76 : this.keyboardLayout === '87' ? 60 : this.keyboardLayout === '98' ? 62 : 46;
     const scruffSwingX = this.scruffAmount * this.scruffSwing * 30 * Math.pow(Math.max(0, t - 0.14), 1.3);
     const peekCalm = 1 - Math.max(0, Math.min(1, this.peekAmount));
     const leanX =
@@ -3257,6 +3309,7 @@ export class KuroCatEngine {
 
   public onKeyDown(vk: number, repeat: boolean, fromDirectClick = false): void {
     if (this.fishing2dHook) return;
+    this.pointing.cancelForInput();
     if (this.privacyMode) {
       if (!repeat) this.onPrivacyTyping();
       return;
@@ -3609,6 +3662,7 @@ export class KuroCatEngine {
 
   public onMouseDown(button: string, point?: PadPoint): void {
     if (this.fishing2dHook) return;
+    this.pointing.cancelForInput();
     if (!this.mouseVisible && !this.tabletActive) return;
     if (this.pad.enabled && !this.tabletActive) this.pad.press(point);
     const now = performance.now();
@@ -3897,7 +3951,7 @@ export class KuroCatEngine {
     if (this.bubbles.length >= 6) {
       this.bubbles.shift();
     }
-    const minX = this.keyboardLayout === '108' ? 145 : this.keyboardLayout === '98' ? 136 : 125;
+    const minX = this.keyboardLayout === '108' ? 145 : this.keyboardLayout === '87' ? 135 : this.keyboardLayout === '98' ? 136 : 125;
     const maxX = this.logicalW - 105;
     const baseX = Math.max(minX, Math.min(maxX, keyX * 0.45 + this.kbCenterX * 0.55));
     const staggerY = 258 + ((this.nextBubbleId % 3) - 1) * 10 + (Math.random() - 0.5) * 6;
@@ -3924,7 +3978,7 @@ export class KuroCatEngine {
     const gap = 3.5;
     const totalW = widths.reduce((a, b) => a + b, 0) + gap * (count - 1);
     const anchor = this.kbCenterX + 12;
-    const leftBound = this.keyboardLayout === '108' ? 140 : this.keyboardLayout === '98' ? 133 : 126;
+    const leftBound = this.keyboardLayout === '108' ? 140 : this.keyboardLayout === '87' ? 133 : this.keyboardLayout === '98' ? 133 : 126;
     const rightBound = this.logicalW - 82;
     let cursor = Math.max(leftBound, Math.min(rightBound - totalW, anchor - totalW * 0.5));
 
@@ -3938,6 +3992,7 @@ export class KuroCatEngine {
   // ---- Simulation update ----
 
   private update(dt: number, now: number): void {
+    this.pointSample = this.pointing.sample(now);
     this.elapsed += dt;
 
     // Cross-platform lost-MouseUp safety fallback (Fixes #4 on macOS/Linux/web; Windows also reconciles via GetAsyncKeyState)
@@ -4471,8 +4526,12 @@ export class KuroCatEngine {
     // window eye contact whenever the cursor approaches or hovers over the pet itself.
     const eyeRefRelX = this.catCenterX / this.logicalW;
     const eyeRefRelY = (this.catTopY + 0.24 * this.catHeight) / this.logicalH;
-    const localDx = this.cursorRelX - eyeRefRelX;
-    const localDy = this.cursorRelY - eyeRefRelY;
+    const pointAim = this.pointSample ? this.pointToLogical(this.pointSample.point) : null;
+    const pointWeight = this.pointSample?.weight ?? 0;
+    const gazeX = this.cursorRelX * (1 - pointWeight) + (pointAim ? pointAim.x / this.logicalW : 0) * pointWeight;
+    const gazeY = this.cursorRelY * (1 - pointWeight) + (pointAim ? pointAim.y / this.logicalH : 0) * pointWeight;
+    const localDx = gazeX - eyeRefRelX;
+    const localDy = gazeY - eyeRefRelY;
     const localGx = Math.tanh(localDx * 2.15);
     const localGy = Math.tanh(localDy * 2.05);
     let gx = localGx;
@@ -4962,6 +5021,9 @@ export class KuroCatEngine {
     const act = this.idleAct;
     const actU = act ? Math.max(0, Math.min(1, (now - act.t0) / act.dur)) : 0;
 
+    const pointing = paw.side === (this.pointSample && this.pointSample.gesture !== 'point' ? 'left' : 'right') ? this.pointSample : null;
+    if (!pointing && paw.mode === 'point') paw.mode = 'idle';
+
     // Special posture overrides: privacy paw-over-eyes > scruffed dangle > edge-peek grip > groom face-wash > gamepad > stretch > knead
     if (this.privacyClose > 0.05 && this.catBreed !== 'dafeiyu' && this.peekAmount < 0.25) {
       paw.mode = 'privacy';
@@ -4980,6 +5042,18 @@ export class KuroCatEngine {
         x: headPt.x + lx * cos - ly * sin,
         y: headPt.y + lx * sin + ly * cos,
       };
+    } else if (pointing && !this.privacyMode) {
+      const shoulder = this.getLiveShoulder(paw, 0);
+      const aim = this.pointToLogical(pointing.point);
+      const dx = aim.x - shoulder.x;
+      const dy = aim.y - shoulder.y;
+      const reach = Math.min(1, 118 / Math.max(1, Math.hypot(dx, dy)));
+      // Raise beside the face, keeping the soft arm out of the eyes.
+      const x = pointing.gesture === 'point' && dy < -35 ? Math.max(shoulder.x + 24, shoulder.x + dx * reach) : shoulder.x + dx * reach;
+      const y = shoulder.y + dy * reach + (pointing.gesture === 'point' ? 0 : 12 * (1 - paw.impactSquash * 0.12));
+      const rest = this.getLiveCurledPawPos(paw, 0);
+      paw.mode = 'point';
+      paw.target = { x: rest.x + (x - rest.x) * pointing.weight, y: rest.y + (y - rest.y) * pointing.weight };
     } else if (this.scruffAmount > 0.14 && !this.privacyMode) {
       paw.mode = 'scruff';
       const chestSp = this.spinePoint(0.72, 0);
@@ -5196,7 +5270,7 @@ export class KuroCatEngine {
                 : paw.mode === 'groom' || paw.mode === 'knead' || paw.mode === 'scruff'
                   ? 24
                   : 26;
-    const follow = 1 - Math.exp(-followRate * dt);
+    const follow = pointing && pointing.gesture !== 'point' ? 1 : 1 - Math.exp(-followRate * dt);
     paw.pos.x += (paw.target.x - paw.pos.x) * follow;
     paw.pos.y += (paw.target.y - paw.pos.y) * follow;
     paw.vel.x = 0;
@@ -5261,6 +5335,13 @@ export class KuroCatEngine {
     const { offsetX, offsetY, uniformScale } = this.getViewportTransform();
     ctx.translate(offsetX, offsetY);
     ctx.scale(uniformScale, uniformScale);
+    const foreground = this.pointSample ? this.foreground.begin(this.canvas) : null;
+    if (foreground) {
+      const matrix = ctx.getTransform();
+      matrix.f += foreground.canvas.height - this.canvas.height;
+      foreground.setTransform(matrix);
+    }
+    else this.foreground.clear();
 
     const breath = Math.sin(this.breathPhase) * (1.0 + this.sleepAmount * 0.65);
     const purrShift = this.squintAmount > 0.4 ? Math.sin(this.elapsed * 22) * 0.45 * this.squintAmount : 0;
@@ -5367,7 +5448,7 @@ export class KuroCatEngine {
         if (peekP > 0.01) {
           ctx.globalAlpha = Math.max(0, 1 - peekP * 3.0);
         }
-        this.dafeiyu.renderForeground(ctx, this.lastDt, now, layout);
+        this.dafeiyu.renderForeground(ctx, this.lastDt, now, layout, foreground);
         if (this.treatPopScale > 0.01) {
           this.drawTreatStick2D(ctx);
         }
@@ -5516,6 +5597,9 @@ export class KuroCatEngine {
       }
       this.drawPaw(ctx, this.leftPaw, breath);
       this.drawPaw(ctx, this.rightPaw, breath);
+    }
+    if (foreground) {
+      this.drawPaw(foreground, this.pointSample && this.pointSample.gesture !== 'point' ? this.leftPaw : this.rightPaw, breath);
     }
 
     if (!pawsCoverCollar) {
@@ -7956,7 +8040,7 @@ export class KuroCatEngine {
     const isCatFacing = this.keyboardOrientation === 'cat';
     const mac = layout.id === 'macbook';
     const finish = macbookFinishes[this.whiteKeyboard ? 'white' : 'black'];
-    const isDenseLayout = this.keyboardLayout === '108' || this.keyboardLayout === '98';
+    const isDenseLayout = this.keyboardLayout === '108' || this.keyboardLayout === '87' || this.keyboardLayout === '98';
     const padX = 7;
     const padY = 6;
     const innerW = this.kbWidth - padX * 2;

@@ -1,4 +1,5 @@
 import './style.css';
+import { isRenderMode, parseRenderMode, type RenderMode } from './renderMode';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -49,6 +50,7 @@ interface AppSettings {
   showKeyBubbles: boolean;
   soundEnabled: boolean;
   idlePurrEnabled?: boolean;
+  agentAutoTyping?: boolean;
   typingSoundEnabled?: boolean;
   soundVolume?: number;
   soundMuted?: boolean;
@@ -74,7 +76,7 @@ interface AppSettings {
   liveCaptureEnabled?: boolean;
   liveChromaColor?: 'blue' | 'green' | 'magenta';
   liveHidePet?: boolean;
-  renderMode?: '2d' | '3d';
+  renderMode?: RenderMode;
   collarColor?: 'none' | 'red' | 'blue' | 'pink' | 'green';
   catNameTags?: CatNameTagMap;
   headphoneMode?: 'auto' | 'on' | 'off';
@@ -978,7 +980,7 @@ function syncFishingUI(): void {
 function syncInteractCollapseUI(): void {
   const kbLayout: KeyboardLayoutId = normalizeKeyboardLayout(settings.keyboardLayout);
   const kbLabelKey =
-    kbLayout === '98'
+    kbLayout === '87' ? 'menu.kb_87_short' : kbLayout === '98'
       ? 'menu.kb_98_short'
       : kbLayout === '108'
         ? 'menu.kb_108_short'
@@ -986,10 +988,8 @@ function syncInteractCollapseUI(): void {
           ? 'menu.kb_macbook'
           : 'menu.kb_65_short';
   if (styleSummaryPillEl) {
-    const modeLabel =
-      settings.catBreed === 'dafeiyu' || settings.renderMode === '2d'
-        ? t('menu.render_2d_short')
-        : t('menu.render_3d_short');
+    const mode = settings.catBreed === 'dafeiyu' ? '2d' : settings.renderMode ?? '3d';
+    const modeLabel = t({ '2d': 'menu.render_2d_short', '3d': 'menu.render_3d_short', fur: 'menu.render_fur' }[mode]);
     const extras: string[] = [];
     if (settings.catBreed !== 'dafeiyu') {
       if (settings.headphoneMode === 'on') extras.push('🎧');
@@ -1259,6 +1259,7 @@ function syncUI(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-livechroma]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.livechroma === liveChromaColor);
   });
+  setToggleSwitch('sw-agent-typing', settings.agentAutoTyping === true);
   const obsEyeAnchor = normalizeObsEyeAnchor(settings.obsEyeAnchor);
   document.querySelectorAll<HTMLSelectElement>('[data-obs-eye-anchor-select]').forEach((sel) => {
     sel.value = obsEyeAnchor;
@@ -1350,7 +1351,7 @@ function syncUI(): void {
   const activeCat = catList.find((c) => c.id === settings.catBreed) ?? catList[0];
   renderBreedPills();
 
-  const renderMode = settings.renderMode === '2d' ? '2d' : '3d';
+  const renderMode = settings.renderMode ?? '3d';
   const collarColor =
     settings.collarColor === 'red' ||
     settings.collarColor === 'blue' ||
@@ -1774,7 +1775,7 @@ async function bootstrap(): Promise<void> {
       }
 
       const renderModeAttr = target.dataset.rendermode;
-      if (renderModeAttr === '2d' || renderModeAttr === '3d') {
+      if (isRenderMode(renderModeAttr)) {
         void applySettingsPatch({ renderMode: renderModeAttr });
         return;
       }
@@ -1868,6 +1869,9 @@ async function bootstrap(): Promise<void> {
         case 'toggle-lock':
           void applySettingsPatch({ clickThroughLocked: !settings.clickThroughLocked });
           closeMenu();
+          break;
+        case 'toggle-agent-typing':
+          void applySettingsPatch({ agentAutoTyping: !settings.agentAutoTyping });
           break;
         case 'toggle-sound':
           void applySettingsPatch({ soundEnabled: !settings.soundEnabled });
@@ -2305,8 +2309,8 @@ async function bootstrap(): Promise<void> {
     }
     const qBreed = params.get('breed');
     if (qBreed) settings.catBreed = qBreed;
-    const qMode = params.get('mode');
-    if (qMode === '2d' || qMode === '3d') settings.renderMode = qMode;
+    const qMode = parseRenderMode(params.get('mode'));
+    if (qMode) settings.renderMode = qMode;
     const qCollar = params.get('collar');
     if (
       qCollar === 'none' ||
