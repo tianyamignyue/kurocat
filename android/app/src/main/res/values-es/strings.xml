@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">KuroCat</string>
-    <string name="accessibility_service_label">KuroCat Sincronización y protección de contraseñas</string>
+    <string name="app_name">BetaCat</string>
+    <string name="accessibility_service_label">BetaCat Sincronización y protección de contraseñas</string>
     <string name="accessibility_service_desc">Sincroniza el ritmo de tecleo con la mascota flotante y oculta los campos de contraseña automáticamente. Nunca lee, guarda ni envía ningún texto.</string>
     <string name="treat_chicken">Premio de pollo</string>
     <string name="treat_salmon">Premio de salmón</string>

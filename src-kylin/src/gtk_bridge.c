@@ -1,5 +1,5 @@
 /*
- * Native GTK3 + WebKitGTK-4.0 (libsoup2) bridge for KuroCat on KylinOS V10 SP1 / Ubuntu 20.04.
+ * Native GTK3 + WebKitGTK-4.0 (libsoup2) bridge for BetaCat on KylinOS V10 SP1 / Ubuntu 20.04.
  *
  * Strictly uses GTK >= 3.22, GLib >= 2.56, WebKitGTK-4.0 >= 2.22 C APIs so the resulting binary
  * runs out-of-the-box on glibc 2.31 + libwebkit2gtk-4.0-37 (2.28.1 .. 2.50+) without libsoup3.
@@ -603,7 +603,7 @@ static gboolean on_webkit_context_menu(
     WebKitHitTestResult *hit,
     gpointer user_data
 ) {
-    /* Suppress WebKitGTK's default browser context menu so KuroCat's JS contextmenu handles it. */
+    /* Suppress WebKitGTK's default browser context menu so BetaCat's JS contextmenu handles it. */
     return TRUE;
 }
 
@@ -824,7 +824,7 @@ void *kuro_win_create(
         g_signal_connect(win, "draw", G_CALLBACK(on_window_transparent_draw), NULL);
     }
 
-    gtk_window_set_title(GTK_WINDOW(win), title ? title : "KuroCat");
+    gtk_window_set_title(GTK_WINDOW(win), title ? title : "BetaCat");
     gtk_window_set_decorated(GTK_WINDOW(win), decorated ? TRUE : FALSE);
     gtk_window_set_resizable(GTK_WINDOW(win), resizable ? TRUE : FALSE);
     gtk_window_set_keep_above(GTK_WINDOW(win), always_on_top ? TRUE : FALSE);
@@ -1293,7 +1293,7 @@ int32_t kuro_tray_init(const char *icon_dir, const char *icon_name, const char *
                 : fn_new("kurocat-pet", icon_file_path, 0);
             if (ind) {
                 if (fn_icon_full && icon_name) {
-                    fn_icon_full(ind, icon_name, tooltip ? tooltip : "KuroCat");
+                    fn_icon_full(ind, icon_name, tooltip ? tooltip : "BetaCat");
                 }
                 if (fn_title && tooltip) {
                     fn_title(ind, tooltip);
@@ -1317,7 +1317,7 @@ int32_t kuro_tray_init(const char *icon_dir, const char *icon_name, const char *
         g_status_icon = gtk_status_icon_new_from_icon_name("applications-other");
     }
     if (g_status_icon) {
-        gtk_status_icon_set_tooltip_text(g_status_icon, tooltip ? tooltip : "KuroCat");
+        gtk_status_icon_set_tooltip_text(g_status_icon, tooltip ? tooltip : "BetaCat");
         gtk_status_icon_set_visible(g_status_icon, TRUE);
         g_signal_connect(g_status_icon, "popup-menu", G_CALLBACK(on_status_icon_popup), NULL);
         g_signal_connect(g_status_icon, "activate", G_CALLBACK(on_status_icon_activate), NULL);

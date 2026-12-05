@@ -1,4 +1,4 @@
-//! KuroCat KylinOS V10 SP1 application runtime: AppState, full frontend IPC dispatcher,
+//! BetaCat KylinOS V10 SP1 application runtime: AppState, full frontend IPC dispatcher,
 //! side menu & live capture window management, XShape hit-test loop, Edge-Peek, MCP & OBS.
 
 use crate::bridge_server::{BridgeServer, IpcReply};
@@ -729,7 +729,7 @@ fn open_context_menu_with_anchor(
         let init_script = state.bridge.build_init_script("menu");
         let res = state.win_mgr.create_window(WindowCreateOptions {
             label: "menu".to_string(),
-            title: "KuroCat Menu".to_string(),
+            title: "BetaCat Menu".to_string(),
             url,
             init_script,
             icon_path: state.icon_path.clone(),
@@ -826,7 +826,7 @@ pub fn sync_live_capture_window(app: &AppHandle, enabled: bool, layout: &str) {
     let init_script = state.bridge.build_init_script("live");
     let created = state.win_mgr.create_window(WindowCreateOptions {
         label: "live".to_string(),
-        title: "KuroCat Live".to_string(),
+        title: "BetaCat Live".to_string(),
         url,
         init_script,
         icon_path: state.icon_path.clone(),
@@ -1709,7 +1709,7 @@ fn save_window_pos(app: &AppHandle) {
 fn get_mcp_config() -> String {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "/usr/bin/KuroCat".to_string());
+        .unwrap_or_else(|_| "/usr/bin/BetaCat".to_string());
     serde_json::to_string_pretty(&json!({
         "mcpServers": {
             "kurocat": {
@@ -1732,9 +1732,9 @@ fn get_agent_hooks_config(app: &AppHandle) -> String {
     };
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "/usr/bin/KuroCat".to_string());
+        .unwrap_or_else(|_| "/usr/bin/BetaCat".to_string());
     let exe_json =
-        serde_json::to_string(&exe).unwrap_or_else(|_| "\"/usr/bin/KuroCat\"".to_string());
+        serde_json::to_string(&exe).unwrap_or_else(|_| "\"/usr/bin/BetaCat\"".to_string());
     let claude_cmd = format!("\"{}\" --hook --source Claude", exe);
     let windsurf_cmd = format!("\"{}\" --hook --source Windsurf", exe);
     let wb_cmd = format!("\"{}\" --hook --source WorkBuddy", exe);
@@ -1895,12 +1895,12 @@ fn get_agent_hooks_config(app: &AppHandle) -> String {
     let upgrade = crate::companion_hooks::upgrade_instructions(chinese);
     if chinese {
         format!(
-            "请帮我把桌面宠物 KuroCat 的**任务状态联动**接入你当前运行的客户端（请自动判断你是 DeepSeek Harness (`dsh`) / OpenCode / Cursor / Windsurf / Claude Code / Codex / Antigravity / Gemini CLI / VS Code Copilot / WorkBuddy / 千问 / 豆包工作版 / Trae 等，目标是干活时桌宠自动敲键盘，思考/待确认/出错/任务完成时实时气泡提醒）：\n\
+            "请帮我把桌面宠物 BetaCat 的**任务状态联动**接入你当前运行的客户端（请自动判断你是 DeepSeek Harness (`dsh`) / OpenCode / Cursor / Windsurf / Claude Code / Codex / Antigravity / Gemini CLI / VS Code Copilot / WorkBuddy / 千问 / 豆包工作版 / Trae 等，目标是干活时桌宠自动敲键盘，思考/待确认/出错/任务完成时实时气泡提醒）：\n\
             1. **情况 A — 无本地 hooks 配置文件的客户端（如豆包工作版、未开放 hooks 的桌面 Agent）**：\n\
                - **不要修改别的客户端配置，也不要在项目/桌面目录创建临时 `.ps1` 或 `.json` 脚本文件**；\n\
                - 请直接把下方 `doubao_work_setup.memory_rule` **保存为你的跨会话长期偏好/记忆**，统一通过 UTF-8 JSON 调用本地 `POST http://127.0.0.1:{}/hook` 同步 `working / waiting / error / done`。\n\
             2. **情况 B — 支持原生插件或本地 hooks 的客户端**：只合并当前客户端的配置，保留用户自定义项。{upgrade}\n\
-               - **DeepSeek Harness (`dsh`)**：**不要只配 MCP 让模型手动汇报！**KuroCat 已自动生成零依赖原生 Cordis 插件 `dsh-kurocat`：若你是 DSH 官方桌面端，请提醒我直接在左侧「插件 → 添加插件」粘贴 `deepseek_harness_plugin.desktop_ui_tgz_path`（或执行 `install_desktop_command`）；若你是 WebUI/CLI，请执行 `install_web_command` / `install_cli_command` 并提醒重启 `dsh`（同时保留 `mcpServers.kurocat`），零 Token 实时同步思考、每步工具、Todo 进度、审批与完成！\n\
+               - **DeepSeek Harness (`dsh`)**：**不要只配 MCP 让模型手动汇报！**BetaCat 已自动生成零依赖原生 Cordis 插件 `dsh-kurocat`：若你是 DSH 官方桌面端，请提醒我直接在左侧「插件 → 添加插件」粘贴 `deepseek_harness_plugin.desktop_ui_tgz_path`（或执行 `install_desktop_command`）；若你是 WebUI/CLI，请执行 `install_web_command` / `install_cli_command` 并提醒重启 `dsh`（同时保留 `mcpServers.kurocat`），零 Token 实时同步思考、每步工具、Todo 进度、审批与完成！\n\
                - **OpenCode**：**不要只配 MCP！**请把 `opencode_plugin.source_file` 复制到 `~/.config/opencode/plugins/kurocat.js` 并提醒重启 OpenCode（零 Token 实时监听工具、会话与权限）\n\
                - **Cursor**：在 `~/.cursor/hooks.json` 合并写入 `cursor_hooks_json` 的 `version` 与 `hooks`（扁平结构，不要套用 Claude Code 嵌套结构），并保留 `mcpServers.kurocat`\n\
                - **Windsurf**：在 `~/.codeium/windsurf/hooks.json` 合并写入 `windsurf_hooks_json.hooks`（snake_case 原生事件名）\n\
@@ -1917,12 +1917,12 @@ fn get_agent_hooks_config(app: &AppHandle) -> String {
         )
     } else {
         format!(
-            "Please configure **live task-status sync** for the KuroCat desktop pet on your current client (auto-detect whether you are DeepSeek Harness (`dsh`), OpenCode, Cursor, Windsurf, Claude Code, OpenAI Codex CLI, Antigravity, Gemini CLI, GitHub Copilot / VS Code, WorkBuddy/CodeBuddy, Qwen Code, Doubao Work, etc., so the pet auto-types while working and alerts on thinking/waiting/error/done):\n\
+            "Please configure **live task-status sync** for the BetaCat desktop pet on your current client (auto-detect whether you are DeepSeek Harness (`dsh`), OpenCode, Cursor, Windsurf, Claude Code, OpenAI Codex CLI, Antigravity, Gemini CLI, GitHub Copilot / VS Code, WorkBuddy/CodeBuddy, Qwen Code, Doubao Work, etc., so the pet auto-types while working and alerts on thinking/waiting/error/done):\n\
             1. **Case A — Clients without local hooks config files (e.g. Doubao Work)**:\n\
                - **Do NOT touch other clients' config files and do NOT create temporary `.ps1`/`.json` scripts in my workspace**;\n\
                - Save `doubao_work_setup.memory_rule` into your **long-term memory / preferences** so future chats automatically POST UTF-8 JSON to `http://127.0.0.1:{}/hook` (`working` / `waiting` / `error` / `done`).\n\
             2. **Case B — Clients with native plugins or local hooks config**: merge only the current client's configuration and preserve user-defined entries. {upgrade}\n\
-               - **DeepSeek Harness (`dsh`)**: **Do NOT rely on manual MCP status calls.** KuroCat auto-generated the zero-dependency native Cordis plugin `dsh-kurocat`: for DSH Desktop App, paste `deepseek_harness_plugin.desktop_ui_tgz_path` into **Plugins -> Add Plugin** (or run `install_desktop_command`); for WebUI/CLI, run `install_web_command` / `install_cli_command` and restart `dsh` once for full zero-token real-time session/event sync!\n\
+               - **DeepSeek Harness (`dsh`)**: **Do NOT rely on manual MCP status calls.** BetaCat auto-generated the zero-dependency native Cordis plugin `dsh-kurocat`: for DSH Desktop App, paste `deepseek_harness_plugin.desktop_ui_tgz_path` into **Plugins -> Add Plugin** (or run `install_desktop_command`); for WebUI/CLI, run `install_web_command` / `install_cli_command` and restart `dsh` once for full zero-token real-time session/event sync!\n\
                - **OpenCode**: **Do NOT rely on manual MCP calls.** Copy `opencode_plugin.source_file` to `~/.config/opencode/plugins/kurocat.js` and restart OpenCode for zero-token real-time tool/session/permission sync.\n\
                - **Cursor**: merge `cursor_hooks_json` (`version: 1` + flat `hooks`) into `~/.cursor/hooks.json` (do NOT use nested Claude Code syntax)\n\
                - **Windsurf**: merge `windsurf_hooks_json.hooks` (native snake_case events) into `~/.codeium/windsurf/hooks.json`\n\
@@ -1933,7 +1933,7 @@ fn get_agent_hooks_config(app: &AppHandle) -> String {
                - **GitHub Copilot / VS Code Agent**: write `copilot_hooks_json` (`version: 1` + flat `hooks`) to `~/.copilot/hooks/kurocat.json` (or `.github/hooks/kurocat.json`)\n\
                - **WorkBuddy / CodeBuddy**: `~/.codebuddy/settings.json` (`workbuddy_hooks.hooks` + `mcpServers.kurocat`)\n\
                - **Qwen Code**: `~/.qwen/settings.json` (`qwen_code_hooks.hooks` + `mcpServers.kurocat`)\n\
-            3. **Live verification**: POST UTF-8 JSON `{{\"status\":\"done\",\"source\":\"<your-name>\",\"text\":\"KuroCat AI Companion connected!\"}}` to `http://127.0.0.1:{}/hook`, then reply briefly with the result without suggesting extra features.\n\n\
+            3. **Live verification**: POST UTF-8 JSON `{{\"status\":\"done\",\"source\":\"<your-name>\",\"text\":\"BetaCat AI Companion connected!\"}}` to `http://127.0.0.1:{}/hook`, then reply briefly with the result without suggesting extra features.\n\n\
             ```json\n{}\n```",
             port, port, config_json
         )
@@ -2637,7 +2637,7 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
             json_ok(Value::Null)
         }
 
-        // Core KuroCat commands
+        // Core BetaCat commands
         "get_settings" => {
             let s = state.settings.lock().unwrap().clone();
             IpcReply::Json(serde_json::to_string(&s).unwrap_or_else(|_| "{}".into()))
@@ -3017,20 +3017,12 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
             Ok(info) => IpcReply::Json(serde_json::to_string(&info).unwrap_or_else(|_| "{}".into())),
             Err(e) => IpcReply::Error(e),
         },
-        "install_update" => {
-            let raw = args.get("info").cloned().unwrap_or(Value::Null);
-            match serde_json::from_value::<updater::UpdateInfo>(raw) {
-                Ok(info) => match updater::perform_update_install(app, info) {
-                    Ok(()) => json_ok(Value::Null),
-                    Err(e) => IpcReply::Error(e),
-                },
-                Err(e) => IpcReply::Error(format!("Invalid UpdateInfo: {}", e)),
-            }
-        }
+        "install_update" => match updater::perform_update_install(app, args["version"].as_str().unwrap_or("")) {
+            Ok(()) => json_ok(Value::Null),
+            Err(e) => IpcReply::Error(e),
+        },
         "open_release_page" => {
-            if let Some(url) = args.get("url").and_then(|v| v.as_str()) {
-                updater::open_url_in_browser(url);
-            }
+            updater::open_release_page();
             json_ok(Value::Null)
         }
         "begin_handover_stage" => {
@@ -3166,7 +3158,6 @@ pub fn run_kylin_app() -> Result<(), String> {
     });
 
     let is_first_run = !config::config_path().exists();
-    updater::init_first_run_flag(is_first_run);
     let mut initial_settings = load_settings();
     if is_first_run && initial_settings.autostart {
         if set_windows_autostart(true).is_err() {
@@ -3213,7 +3204,7 @@ pub fn run_kylin_app() -> Result<(), String> {
     win_mgr
         .create_window(WindowCreateOptions {
             label: "main".to_string(),
-            title: "KuroCat".to_string(),
+            title: "BetaCat".to_string(),
             url: bridge.page_url("index.html"),
             init_script: bridge.build_init_script("main"),
             icon_path,

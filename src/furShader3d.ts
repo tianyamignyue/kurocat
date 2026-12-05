@@ -671,6 +671,10 @@ export class FurShaderSystem {
       // GPU body+head deformation uniforms (eliminates 4,745-vert CPU deformation + computeVertexNormals + PCIe upload every frame!)
       uBend: { value: new THREE.Vector4(0, 0, 0, 0) }, // (x, z, squash, bellySwell)
       uHeadRot: { value: new THREE.Vector3(-0.04, 0, 0) }, // (pitch, yaw, roll) Euler YXZ
+      uContactLeft: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uContactRight: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uWristLeft: { value: new THREE.Vector3() },
+      uWristRight: { value: new THREE.Vector3() },
     };
   }
 
@@ -687,6 +691,13 @@ export class FurShaderSystem {
     (this.uniforms.uHeadRot.value as THREE.Vector3).set(pitch, yaw, roll);
   }
 
+  public setBellyContact(side: number, mid: THREE.Vector3, wrist: THREE.Vector3, weight: number): void {
+    const contact = side < 0 ? this.uniforms.uContactLeft : this.uniforms.uContactRight;
+    const end = side < 0 ? this.uniforms.uWristLeft : this.uniforms.uWristRight;
+    contact.value.set(mid.x, mid.y, mid.z, weight);
+    end.value.copy(wrist);
+  }
+
   public createMaterial(part: FurPart, side = 0): THREE.ShaderMaterial {
     const defines: Record<string, number> = { [part]: 1 };
     if (side < 0) defines.LEFT = 1;
@@ -701,6 +712,41 @@ export class FurShaderSystem {
       #ifdef CAT_BODY
         uniform vec4 uBend;
         uniform vec3 uHeadRot;
+        uniform vec4 uContactLeft, uContactRight;
+        uniform vec3 uWristLeft, uWristRight;
+
+        void pressBelly(inout vec3 p, inout vec3 n) {
+          if (position.y > 0.85 || p.z <= 0.0) return;
+          vec4 mid = position.x < 0.0 ? uContactLeft : uContactRight;
+          if (mid.w < 0.001) return;
+          vec3 end = position.x < 0.0 ? uWristLeft : uWristRight;
+          vec3 axis = end - mid.xyz;
+          vec2 along = axis.xy / max(dot(axis.xy, axis.xy), 0.0001);
+          float axial = dot(p.xy - mid.xy, along);
+          float t = clamp(axial, 0.0, 1.0);
+          vec3 nearest = mid.xyz + t * axis;
+          vec2 offset = p.xy - nearest.xy;
+          const float radius = 0.18;
+          float edge = 1.0 - dot(offset, offset) / (radius * radius);
+          // Keep part of the forearm nested in the coat at full contact.
+          float penetration = p.z - nearest.z - 0.015;
+          if (edge <= 0.0 || penetration <= 0.0) return;
+          // Fade into the shoulder and approach the depth limit without a hard lighting seam.
+          const float depthLimit = 0.14;
+          float remaining = exp(-penetration / depthLimit);
+          float depth = depthLimit * (1.0 - remaining);
+          float shoulder = clamp(axial + 0.5, 0.0, 1.0);
+          float pressure = mid.w * 0.72 * smoothstep(0.0, 1.0, shoulder);
+          float falloff = pressure * edge * edge;
+          p.z -= falloff * depth;
+
+          // Inverse-transpose of the local indentation, for the coat lighting.
+          vec2 slope = -4.0 * pressure * edge * depth * offset / (radius * radius);
+          slope += along * (mid.w * 0.72 * 6.0 * shoulder * (1.0 - shoulder) * edge * edge * depth);
+          float depthSlope = remaining * falloff;
+          if (t > 0.0 && t < 1.0) slope -= depthSlope * axis.z * along;
+          n.xy = (1.0 - depthSlope) * n.xy + n.z * slope;
+        }
       #endif
       varying vec3 vRest;
       varying vec3 vFurNormal;
@@ -768,6 +814,7 @@ export class FurShaderSystem {
           float torsoY = pDef.y * (1.0 - uBend.z * sw);
           float headRigidY = pDef.y - HEAD_CY + headSinkY;
           localPos = vec3(pDef.x + uBend.x * w, mix(torsoY, headRigidY, headW), pDef.z + uBend.y * w);
+          pressBelly(localPos, localNrm);
         #endif
 
       }

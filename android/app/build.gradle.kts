@@ -10,26 +10,26 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.kurocat.pet"
+        applicationId = "com.betacat.pet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 50109
-        versionName = "5.1.9"
+        versionCode = 5010901
+        versionName = "V5.1.9_r01"
     }
 
-    val signingPropsFile = File("${System.getProperty("user.home")}/.kurocat-android/signing.properties")
+    val signingPropsFile = File("${System.getProperty("user.home")}/.betacat-android/signing.properties")
     val signingProps = Properties().apply {
         if (signingPropsFile.exists()) {
             signingPropsFile.inputStream().use { load(it) }
         }
     }
-    val keystorePath = System.getenv("KUROCAT_ANDROID_KEYSTORE")
+    val keystorePath = System.getenv("BETACAT_ANDROID_KEYSTORE")
         ?: signingProps.getProperty("storeFile")
-        ?: "${System.getProperty("user.home")}/.kurocat-android/kurocat-release.jks"
+        ?: "${System.getProperty("user.home")}/.betacat-android/betacat-release.jks"
     val keystoreFile = File(keystorePath)
-    val storePass = System.getenv("KUROCAT_ANDROID_STORE_PASS") ?: signingProps.getProperty("storePassword")
-    val keyAliasVal = System.getenv("KUROCAT_ANDROID_KEY_ALIAS") ?: signingProps.getProperty("keyAlias")
-    val keyPass = System.getenv("KUROCAT_ANDROID_KEY_PASS") ?: signingProps.getProperty("keyPassword")
+    val storePass = System.getenv("BETACAT_ANDROID_STORE_PASS") ?: signingProps.getProperty("storePassword")
+    val keyAliasVal = System.getenv("BETACAT_ANDROID_KEY_ALIAS") ?: signingProps.getProperty("keyAlias")
+    val keyPass = System.getenv("BETACAT_ANDROID_KEY_PASS") ?: signingProps.getProperty("keyPassword")
 
     signingConfigs {
         if (keystoreFile.exists() && !storePass.isNullOrBlank() && !keyAliasVal.isNullOrBlank() && !keyPass.isNullOrBlank()) {

@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">KuroCat</string>
-    <string name="accessibility_service_label">KuroCat Tipp-Sync &amp; Passwortschutz</string>
+    <string name="app_name">BetaCat</string>
+    <string name="accessibility_service_label">BetaCat Tipp-Sync &amp; Passwortschutz</string>
     <string name="accessibility_service_desc">Synchronisiert den Tipprhythmus mit dem schwebenden Haustier und schützt Passwortfelder automatisch. Liest, speichert oder sendet niemals Text.</string>
     <string name="treat_chicken">Huhn-Leckerli</string>
     <string name="treat_salmon">Lachs-Leckerli</string>

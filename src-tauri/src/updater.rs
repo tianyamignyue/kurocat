@@ -1,64 +1,23 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 
-const OFFICIAL_API_LATEST: &str = "https://kurocat.org/releases/latest.json";
-const QIANYI_API_LATEST: &str = "https://qianyi.one/kurocat/releases/latest.json";
-const REPO_API_LATEST: &str = "https://api.github.com/repos/qianyiai/KuroCat/releases/latest";
-const REPO_RELEASES_PAGE: &str = "https://github.com/qianyiai/KuroCat/releases/latest";
-const FIRST_RUN_MARKER_FILE: &str = ".first-run-pending";
+const REPO_API_RELEASES: &str = "https://api.github.com/repos/tianyamignyue/kurocat/releases";
+const REPO_RELEASES_PAGE: &str = "https://github.com/tianyamignyue/kurocat/releases";
+const RELEASES_PER_PAGE: usize = 30;
 
 const BG_UPDATE_INITIAL_DELAY_SECS: u64 = 8;
 const BG_UPDATE_BASE_INTERVAL_SECS: u64 = 30 * 60;
 const BG_UPDATE_JITTER_SECS: u64 = 3 * 60;
 const BG_UPDATE_SLEEP_STEP_SECS: u64 = 60;
 
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT_VERSION: &str = env!("BETACAT_RELEASE_VERSION");
 
 static LATEST_UPDATE_CACHE: OnceLock<Mutex<Option<UpdateInfo>>> = OnceLock::new();
-static PENDING_FIRST_RUN: AtomicBool = AtomicBool::new(false);
-
-fn first_run_marker_path() -> PathBuf {
-    crate::config::app_data_dir().join(FIRST_RUN_MARKER_FILE)
-}
-
-/// Record a one-shot, zero-ID first-run activation flag for brand-new installations.
-/// Existing installations already have `settings.json`, so `is_fresh_install` is false.
-pub fn init_first_run_flag(is_fresh_install: bool) {
-    let marker = first_run_marker_path();
-    if is_fresh_install {
-        if let Some(parent) = marker.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(&marker, b"1");
-        PENDING_FIRST_RUN.store(true, Ordering::SeqCst);
-    } else if marker.exists() {
-        PENDING_FIRST_RUN.store(true, Ordering::SeqCst);
-    }
-}
-
-fn has_pending_first_run() -> bool {
-    PENDING_FIRST_RUN.load(Ordering::SeqCst)
-}
-
-fn consume_first_run_flag() {
-    if PENDING_FIRST_RUN.swap(false, Ordering::SeqCst) {
-        let _ = std::fs::remove_file(first_run_marker_path());
-    }
-}
 
 fn user_agent_value() -> String {
-    format!("KuroCat/{} ({})", CURRENT_VERSION, std::env::consts::OS)
-}
-
-fn build_mirror_latest_url(base_url: &str, is_first_run: bool) -> String {
-    if is_first_run {
-        format!("{}?first=1", base_url)
-    } else {
-        base_url.to_string()
-    }
+    format!("BetaCat/{} ({})", CURRENT_VERSION, std::env::consts::OS)
 }
 
 pub fn get_cached_update_info() -> Option<UpdateInfo> {
@@ -101,7 +60,10 @@ pub struct UpdateProgressEvent {
 #[derive(Debug, Deserialize)]
 struct GhRelease {
     tag_name: String,
-    html_url: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     body: Option<String>,
     #[serde(default)]
     assets: Vec<GhAsset>,
@@ -115,18 +77,30 @@ struct GhAsset {
     digest: Option<String>,
 }
 
-pub fn parse_semver(raw: &str) -> (u64, u64, u64) {
-    let clean = raw.trim().trim_start_matches(['v', 'V']);
-    let main = clean.split('-').next().unwrap_or(clean);
-    let mut parts = main.split('.');
-    let major = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    (major, minor, patch)
+fn version_parts(raw: &str) -> Option<(u64, u64, u64, u64)> {
+    let clean = raw.strip_prefix(['V', 'v']).unwrap_or(raw);
+    let (base, revision) = clean.split_once("_r").unwrap_or((clean, "0"));
+    let number = |s: &str| {
+        if s.bytes().all(|b| b.is_ascii_digit()) { s.parse::<u64>().ok() } else { None }
+    };
+    let mut parts = base.split('.');
+    let key = (number(parts.next()?)?, number(parts.next()?)?, number(parts.next()?)?, number(revision)?);
+    parts.next().is_none().then_some(key)
 }
 
-pub fn is_newer_version(latest: &str, current: &str) -> bool {
-    parse_semver(latest) > parse_semver(current)
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    matches!((version_parts(latest), version_parts(current)), (Some(a), Some(b)) if a > b)
+}
+
+impl GhRelease {
+    fn betacat_version(&self) -> Option<(u64, u64, u64, u64)> {
+        let tag = self.tag_name.strip_prefix('V')?;
+        let (_, revision) = tag.split_once("_r")?;
+        if self.draft || self.prerelease || revision.len() < 2 {
+            return None;
+        }
+        version_parts(&self.tag_name)
+    }
 }
 
 fn extract_sha256(digest: &Option<String>) -> Option<String> {
@@ -708,28 +682,9 @@ fn fetch_json_from_url(url: &str, accept: Option<&str>, timeout_ms: i32) -> Resu
 }
 
 #[cfg(windows)]
-fn fetch_latest_release_json() -> Result<String, String> {
-    // Primary: official kurocat.org CDN mirror (zero GitHub API rate limit, fresh no-cache check)
-    let is_first = has_pending_first_run();
-    let hdrs = if is_first {
-        Some("Accept: application/json\r\nCache-Control: no-cache\r\nX-KuroCat-First-Run: 1\r\n")
-    } else {
-        Some("Accept: application/json\r\nCache-Control: no-cache\r\n")
-    };
-    for url in [OFFICIAL_API_LATEST, QIANYI_API_LATEST] {
-        let req_url = build_mirror_latest_url(url, is_first);
-        if let Ok(text) = fetch_json_from_url(&req_url, hdrs, 8_000) {
-            if serde_json::from_str::<GhRelease>(&text).is_ok() {
-                if is_first {
-                    consume_first_run_flag();
-                }
-                return Ok(text);
-            }
-        }
-    }
-    // Fallback: official GitHub Releases API
+fn fetch_release_page(url: &str) -> Result<String, String> {
     fetch_json_from_url(
-        REPO_API_LATEST,
+        url,
         Some("Accept: application/vnd.github+json\r\n"),
         20_000,
     )
@@ -741,7 +696,6 @@ fn fetch_json_from_url(
     accept: &str,
     connect_secs: &str,
     max_secs: &str,
-    first_run_hdr: bool,
 ) -> Result<String, String> {
     use std::process::Command;
 
@@ -765,9 +719,6 @@ fn fetch_json_from_url(
         "-H",
         "Cache-Control: no-cache",
     ]);
-    if first_run_hdr {
-        cmd.args(["-H", "X-KuroCat-First-Run: 1"]);
-    }
     let output = cmd
         .arg(url)
         .output()
@@ -790,52 +741,58 @@ fn fetch_json_from_url(
 }
 
 #[cfg(not(windows))]
-fn fetch_latest_release_json() -> Result<String, String> {
-    // Primary: official kurocat.org CDN mirror (zero GitHub API rate limit, fresh no-cache check)
-    let is_first = has_pending_first_run();
-    for url in [OFFICIAL_API_LATEST, QIANYI_API_LATEST] {
-        let req_url = build_mirror_latest_url(url, is_first);
-        if let Ok(text) = fetch_json_from_url(&req_url, "Accept: application/json", "5", "9", is_first) {
-            if serde_json::from_str::<GhRelease>(&text).is_ok() {
-                if is_first {
-                    consume_first_run_flag();
-                }
-                return Ok(text);
-            }
-        }
-    }
-    // Fallback: official GitHub Releases API
-    fetch_json_from_url(REPO_API_LATEST, "Accept: application/vnd.github+json", "10", "20", false)
+fn fetch_release_page(url: &str) -> Result<String, String> {
+    fetch_json_from_url(url, "Accept: application/vnd.github+json", "10", "20")
 }
 
-pub fn check_latest_update() -> Result<UpdateInfo, String> {
-    let raw_json = fetch_latest_release_json()?;
-    let rel: GhRelease = serde_json::from_str(&raw_json)
-        .map_err(|e| format!("解析最新版本信息失败: {}", e))?;
+fn latest_betacat_release(mut fetch: impl FnMut(&str) -> Result<String, String>) -> Result<Option<GhRelease>, String> {
+    let mut latest = None;
+    for page in 1.. {
+        let url = format!("{REPO_API_RELEASES}?per_page={RELEASES_PER_PAGE}&page={page}");
+        let releases: Vec<GhRelease> = serde_json::from_str(&fetch(&url)?)
+            .map_err(|e| format!("解析 GitHub 发布列表失败: {e}"))?;
+        let last_page = releases.len() < RELEASES_PER_PAGE;
+        for release in releases {
+            if let Some(version) = release.betacat_version() {
+                if latest.as_ref().is_none_or(|(best, _)| version > *best) {
+                    latest = Some((version, release));
+                }
+            }
+        }
+        if last_page { break; }
+    }
+    Ok(latest.map(|(_, release)| release))
+}
 
-    let latest_clean = rel
-        .tag_name
-        .trim()
-        .trim_start_matches(['v', 'V'])
-        .to_string();
-    let has_update = is_newer_version(&latest_clean, CURRENT_VERSION);
-    let install_kind = detect_install_kind();
-    let asset = select_asset(&rel.assets, install_kind);
-
-    let info = UpdateInfo {
+fn update_info(mut latest: Option<GhRelease>, install_kind: &str) -> UpdateInfo {
+    if let Some(rel) = &mut latest {
+        let prefix = format!("{REPO_RELEASES_PAGE}/download/{}/", rel.tag_name);
+        rel.assets.retain(|a| {
+            a.name.starts_with("BetaCat-")
+                && a.name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
+                && a.browser_download_url.strip_prefix(&prefix) == Some(a.name.as_str())
+        });
+    }
+    let rel = latest.as_ref();
+    let version = rel.and_then(|r| r.tag_name.strip_prefix('V')).unwrap_or(CURRENT_VERSION);
+    let asset = rel.and_then(|r| select_asset(&r.assets, install_kind));
+    UpdateInfo {
         current_version: CURRENT_VERSION.to_string(),
-        latest_version: latest_clean,
-        has_update,
-        release_url: rel
-            .html_url
+        latest_version: version.to_string(),
+        has_update: is_newer_version(version, CURRENT_VERSION),
+        release_url: rel.map(|r| format!("{REPO_RELEASES_PAGE}/tag/{}", r.tag_name))
             .unwrap_or_else(|| REPO_RELEASES_PAGE.to_string()),
         asset_name: asset.map(|a| a.name.clone()),
         download_url: asset.map(|a| a.browser_download_url.clone()),
         asset_sha256: asset.and_then(|a| extract_sha256(&a.digest)),
         asset_size: asset.and_then(|a| a.size),
         install_kind: install_kind.to_string(),
-        notes_summary: summarize_notes(rel.body.as_deref()),
-    };
+        notes_summary: summarize_notes(rel.and_then(|r| r.body.as_deref())),
+    }
+}
+
+pub fn check_latest_update() -> Result<UpdateInfo, String> {
+    let info = update_info(latest_betacat_release(fetch_release_page)?, detect_install_kind());
     store_cached_update_info(&info);
     Ok(info)
 }
@@ -890,7 +847,7 @@ fn download_and_verify_windows(url: &str, dest: &PathBuf, expected_sha256: Optio
     let mut file = std::fs::File::create(&part_path)
         .map_err(|e| format!("无法创建下载临时文件: {}", e))?;
 
-    let ua = format!("KuroCat/{}", CURRENT_VERSION);
+    let ua = format!("BetaCat/{}", CURRENT_VERSION);
     let mut hasher = Sha256::new();
     let mut total_bytes: u64 = 0;
 
@@ -933,7 +890,7 @@ fn download_and_verify_windows(url: &str, dest: &PathBuf, expected_sha256: Optio
 }
 
 /// Launches a Windows installer or newly-replaced binary detached from our kill-on-close
-/// Job Object (`CREATE_BREAKAWAY_FROM_JOB`) so it survives when the current KuroCat exits.
+/// Job Object (`CREATE_BREAKAWAY_FROM_JOB`) so it survives when the current BetaCat exits.
 /// Falls back to a normal spawn if an outer parent Job Object forbids breakaway.
 #[cfg(windows)]
 fn spawn_detached_windows<S: AsRef<std::ffi::OsStr>>(
@@ -974,7 +931,7 @@ fn install_windows_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), Stri
         emit_progress(
             app,
             "up_to_date",
-            format!("已在浏览器打开 v{} Win7 兼容整合包下载页", info.latest_version),
+            format!("已在浏览器打开 V{} Win7 兼容整合包下载页", info.latest_version),
             Some(info.clone()),
         );
         return Ok(());
@@ -987,16 +944,16 @@ fn install_windows_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), Stri
     let asset_name = info
         .asset_name
         .as_deref()
-        .unwrap_or("KuroCat-update.exe");
+        .unwrap_or("BetaCat-update.exe");
 
     emit_progress(
         app,
         "downloading",
-        format!("正在下载 v{}...", info.latest_version),
+        format!("正在下载 V{}...", info.latest_version),
         Some(info.clone()),
     );
 
-    let temp_dir = std::env::temp_dir().join("kurocat-updates");
+    let temp_dir = std::env::temp_dir().join("betacat-updates");
     let _ = std::fs::create_dir_all(&temp_dir);
     let safe_name = asset_name.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
     let target_file = temp_dir.join(safe_name);
@@ -1006,7 +963,7 @@ fn install_windows_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), Stri
     emit_progress(
         app,
         "installing",
-        format!("校验通过，正在安装 v{} 并重启...", info.latest_version),
+        format!("校验通过，正在安装 V{} 并重启...", info.latest_version),
         Some(info.clone()),
     );
 
@@ -1083,7 +1040,7 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
     let asset_name = info
         .asset_name
         .as_deref()
-        .unwrap_or("KuroCat-macos-universal.app.tar.gz");
+        .unwrap_or("BetaCat-macos-universal.app.tar.gz");
 
     if !asset_name.to_ascii_lowercase().ends_with(".tar.gz") {
         open_url_in_browser(url);
@@ -1091,19 +1048,19 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
     }
 
     let app_bundle = find_current_macos_app_bundle()
-        .unwrap_or_else(|| PathBuf::from("/Applications/KuroCat.app"));
+        .unwrap_or_else(|| PathBuf::from("/Applications/BetaCat.app"));
 
     emit_progress(
         app,
         "downloading",
-        format!("正在下载 macOS v{}...", info.latest_version),
+        format!("正在下载 macOS V{}...", info.latest_version),
         Some(info.clone()),
     );
 
-    let temp_dir = std::env::temp_dir().join(format!("kurocat-update-{}", info.latest_version));
+    let temp_dir = std::env::temp_dir().join(format!("betacat-update-{}", info.latest_version));
     let _ = std::fs::remove_dir_all(&temp_dir);
     std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
-    let archive_path = temp_dir.join("KuroCat-update.app.tar.gz");
+    let archive_path = temp_dir.join("BetaCat-update.app.tar.gz");
 
     let dl = Command::new("/usr/bin/curl")
         .args([
@@ -1113,9 +1070,9 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
             "--max-time",
             "240",
             "-H",
-            &format!("User-Agent: KuroCat/{}", CURRENT_VERSION),
+            &format!("User-Agent: BetaCat/{}", CURRENT_VERSION),
             "-o",
-            archive_path.to_str().unwrap_or("/tmp/KuroCat-update.app.tar.gz"),
+            archive_path.to_str().unwrap_or("/tmp/BetaCat-update.app.tar.gz"),
             url,
         ])
         .output()
@@ -1159,7 +1116,7 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
         return Err("解压更新包失败".to_string());
     }
 
-    // Find extracted .app (KuroCat.app or KuroCatPet.app)
+    // Find extracted .app (BetaCat.app or BetaCatPet.app)
     let new_app = std::fs::read_dir(&extract_dir)
         .ok()
         .and_then(|mut it| {
@@ -1182,7 +1139,7 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
     emit_progress(
         app,
         "installing",
-        format!("正在安装 v{} 并重启...", info.latest_version),
+        format!("正在安装 V{} 并重启...", info.latest_version),
         Some(info.clone()),
     );
 
@@ -1200,8 +1157,8 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
            /usr/bin/xattr -dr com.apple.quarantine '{dst}' 2>/dev/null || true; \
            REQ=$(/usr/bin/codesign -d -r- '{dst}' 2>&1 || true); \
            if printf '%s' \"$REQ\" | /usr/bin/grep -q 'cdhash' && ! printf '%s' \"$REQ\" | /usr/bin/grep -q 'anchor apple'; then \
-             /usr/bin/tccutil reset Accessibility com.kurocat.pet >/dev/null 2>&1 || true; \
-             /usr/bin/tccutil reset ListenEvent com.kurocat.pet >/dev/null 2>&1 || true; \
+             /usr/bin/tccutil reset Accessibility com.betacat.pet >/dev/null 2>&1 || true; \
+             /usr/bin/tccutil reset ListenEvent com.betacat.pet >/dev/null 2>&1 || true; \
              sleep 0.2; \
            fi; \
            /usr/bin/open -n '{dst}' --args --wait-pid {pid}; \
@@ -1235,12 +1192,19 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
     Ok(())
 }
 
-pub fn perform_update_install(app: &AppHandle, info: UpdateInfo) -> Result<(), String> {
+pub fn open_release_page() {
+    let info = get_cached_update_info();
+    open_url_in_browser(info.as_ref().map_or(REPO_RELEASES_PAGE, |i| &i.release_url));
+}
+
+pub fn perform_update_install(app: &AppHandle, version: &str) -> Result<(), String> {
+    let info = get_cached_update_info().filter(|i| i.latest_version == version)
+        .ok_or_else(|| "版本信息已变化，请重新检查更新".to_string())?;
     if !info.has_update {
         emit_progress(
             app,
             "up_to_date",
-            format!("已是最新版本 v{}", info.current_version),
+            format!("已是最新版本 V{}", info.current_version),
             Some(info),
         );
         return Ok(());
@@ -1263,7 +1227,7 @@ pub fn perform_update_install(app: &AppHandle, info: UpdateInfo) -> Result<(), S
         emit_progress(
             app,
             "up_to_date",
-            format!("已在浏览器打开 v{} 安装包下载页", info.latest_version),
+            format!("已在浏览器打开 V{} 安装包下载页", info.latest_version),
             Some(info),
         );
         Ok(())
@@ -1324,7 +1288,7 @@ pub fn start_background_update_checker(app: AppHandle) {
                     emit_progress(
                         &app,
                         "available",
-                        format!("发现新版本 v{}", info.latest_version),
+                        format!("发现新版本 V{}", info.latest_version),
                         Some(info),
                     );
                 }
@@ -1350,6 +1314,15 @@ mod tests {
     }
 
     #[test]
+    fn betacat_revisions_sort_after_their_base_and_before_the_next_patch() {
+        assert!(is_newer_version("V5.1.9_r01", "v5.1.9"));
+        assert!(is_newer_version("V5.1.9_r10", "5.1.9_r09"));
+        assert!(is_newer_version("V5.1.10_r01", "V5.1.9_r99"));
+        assert!(!is_newer_version("V5.1.9_r01", "5.1.9_r01"));
+        assert!(!is_newer_version("V5.1.9_r01", "V5.1.9_r02"));
+    }
+
+    #[test]
     fn sha256_extraction_validates_hex() {
         let valid = Some("sha256:05c1be2c444f5303770f6d59e216bc0ed7b69321fc44368e4ec231405570f950".to_string());
         assert_eq!(
@@ -1360,30 +1333,77 @@ mod tests {
     }
 
     #[test]
-    fn qianyi_mirror_latest_json_parses_assets_and_digest() {
+    fn empty_release_list_has_no_update_or_download() {
+        let latest = latest_betacat_release(|_| Ok("[]".into())).unwrap();
+        let info = update_info(latest, "windows-nsis");
+        assert!(!info.has_update);
+        assert_eq!(info.latest_version, CURRENT_VERSION);
+        assert!(info.download_url.is_none());
+        assert_eq!(info.release_url, REPO_RELEASES_PAGE);
+    }
+
+    #[test]
+    fn selects_highest_published_betacat_revision_across_pages() {
+        use serde_json::json;
+        let mut first = vec![json!({"tag_name": "v99.9.9"}); RELEASES_PER_PAGE];
+        first[0] = json!({"tag_name": "V9.0.0_r09"});
+        first[1] = json!({"tag_name": "V9.0.0_r99", "draft": true});
+        first[2] = json!({"tag_name": "V9.0.0_r98", "prerelease": true});
+        first[3] = json!({"tag_name": "V90.2.3.x_r02"});
+        let latest = latest_betacat_release(|url| {
+            assert!(url.starts_with(REPO_API_RELEASES));
+            if url.ends_with("&page=1") { return Ok(json!(first).to_string()); }
+            assert!(url.ends_with("&page=2"));
+            Ok(json!([{"tag_name": "V9.0.0_r10"}]).to_string())
+        }).unwrap().unwrap();
+        assert_eq!(latest.tag_name, "V9.0.0_r10");
+    }
+
+    #[test]
+    fn release_page_and_download_stay_in_this_repository_and_tag() {
+        use serde_json::json;
+        let tag = "V9.0.0_r02";
+        let name = "BetaCat-V9.0.0_r02-x64-setup.exe";
+        let expected = format!("{REPO_RELEASES_PAGE}/download/{tag}/{name}");
+        let release = json!({
+            "tag_name": tag,
+            "html_url": "https://example.org/releases",
+            "assets": [
+                {"name": name, "browser_download_url": format!("https://example.org/download/{tag}/{name}")},
+                {"name": name, "browser_download_url": format!("{REPO_RELEASES_PAGE}/download/V9.0.0_r01/{name}")},
+                {"name": name, "browser_download_url": expected}
+            ]
+        });
+        let info = update_info(Some(serde_json::from_value(release).unwrap()), "windows-nsis");
+        assert_eq!(info.release_url, format!("{REPO_RELEASES_PAGE}/tag/{tag}"));
+        assert_eq!(info.download_url.as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn github_release_json_parses_assets_and_digest() {
         let sample = r#"{
             "tag_name": "v9.9.9",
-            "html_url": "https://qianyi.one/kurocat/",
+            "html_url": "https://github.com/tianyamignyue/kurocat/releases/tag/v9.9.9",
             "body": "Performance & UX update",
             "assets": [
                 {
-                    "name": "KuroCat-9.9.9-x64-setup.exe",
-                    "browser_download_url": "https://qianyi.one/kurocat/releases/v9.9.9/KuroCat-9.9.9-x64-setup.exe",
+                    "name": "BetaCat-9.9.9-x64-setup.exe",
+                    "browser_download_url": "https://github.com/tianyamignyue/kurocat/releases/download/v9.9.9/BetaCat-9.9.9-x64-setup.exe",
                     "size": 2250000,
                     "digest": "sha256:05c1be2c444f5303770f6d59e216bc0ed7b69321fc44368e4ec231405570f950"
                 },
                 {
-                    "name": "KuroCat-9.9.9-macos-universal.app.tar.gz",
-                    "browser_download_url": "https://qianyi.one/kurocat/releases/v9.9.9/KuroCat-9.9.9-macos-universal.app.tar.gz",
+                    "name": "BetaCat-9.9.9-macos-universal.app.tar.gz",
+                    "browser_download_url": "https://github.com/tianyamignyue/kurocat/releases/download/v9.9.9/BetaCat-9.9.9-macos-universal.app.tar.gz",
                     "size": 3100000,
                     "digest": "sha256:05c1be2c444f5303770f6d59e216bc0ed7b69321fc44368e4ec231405570f950"
                 }
             ]
         }"#;
-        let rel: GhRelease = serde_json::from_str(sample).expect("parse mirror json");
+        let rel: GhRelease = serde_json::from_str(sample).expect("parse release json");
         assert!(is_newer_version(&rel.tag_name, CURRENT_VERSION));
         let win_asset = select_asset(&rel.assets, "windows-nsis").expect("select win nsis");
-        assert!(win_asset.browser_download_url.starts_with("https://qianyi.one/"));
+        assert!(win_asset.browser_download_url.starts_with("https://github.com/tianyamignyue/kurocat/"));
         assert_eq!(
             extract_sha256(&win_asset.digest).as_deref(),
             Some("05c1be2c444f5303770f6d59e216bc0ed7b69321fc44368e4ec231405570f950")
@@ -1396,55 +1416,55 @@ mod tests {
     fn select_asset_distinguishes_linux_standard_and_kylin_v10() {
         let assets = vec![
             GhAsset {
-                name: "KuroCat-v5.1.7-kylin-v10-arm64.deb".to_string(),
-                browser_download_url: "https://kurocat.org/releases/v5.1.7/KuroCat-v5.1.7-kylin-v10-arm64.deb".to_string(),
+                name: "BetaCat-v5.1.7-kylin-v10-arm64.deb".to_string(),
+                browser_download_url: "https://github.com/tianyamignyue/kurocat/releases/download/v5.1.7/BetaCat-v5.1.7-kylin-v10-arm64.deb".to_string(),
                 size: Some(3200000),
                 digest: None,
             },
             GhAsset {
-                name: "KuroCat-v5.1.7-kylin-v10-amd64.deb".to_string(),
-                browser_download_url: "https://kurocat.org/releases/v5.1.7/KuroCat-v5.1.7-kylin-v10-amd64.deb".to_string(),
+                name: "BetaCat-v5.1.7-kylin-v10-amd64.deb".to_string(),
+                browser_download_url: "https://github.com/tianyamignyue/kurocat/releases/download/v5.1.7/BetaCat-v5.1.7-kylin-v10-amd64.deb".to_string(),
                 size: Some(3200000),
                 digest: None,
             },
             GhAsset {
-                name: "KuroCat-v5.1.7-linux-arm64.deb".to_string(),
-                browser_download_url: "https://kurocat.org/releases/v5.1.7/KuroCat-v5.1.7-linux-arm64.deb".to_string(),
+                name: "BetaCat-v5.1.7-linux-arm64.deb".to_string(),
+                browser_download_url: "https://github.com/tianyamignyue/kurocat/releases/download/v5.1.7/BetaCat-v5.1.7-linux-arm64.deb".to_string(),
                 size: Some(3500000),
                 digest: None,
             },
             GhAsset {
-                name: "KuroCat-v5.1.7-linux-amd64.deb".to_string(),
-                browser_download_url: "https://kurocat.org/releases/v5.1.7/KuroCat-v5.1.7-linux-amd64.deb".to_string(),
+                name: "BetaCat-v5.1.7-linux-amd64.deb".to_string(),
+                browser_download_url: "https://github.com/tianyamignyue/kurocat/releases/download/v5.1.7/BetaCat-v5.1.7-linux-amd64.deb".to_string(),
                 size: Some(3500000),
                 digest: None,
             },
             GhAsset {
-                name: "KuroCat-v5.1.7-uos20-kylin-loongarch64.deb".to_string(),
-                browser_download_url: "https://kurocat.org/releases/v5.1.7/KuroCat-v5.1.7-uos20-kylin-loongarch64.deb".to_string(),
+                name: "BetaCat-v5.1.7-uos20-kylin-loongarch64.deb".to_string(),
+                browser_download_url: "https://github.com/tianyamignyue/kurocat/releases/download/v5.1.7/BetaCat-v5.1.7-uos20-kylin-loongarch64.deb".to_string(),
                 size: Some(3300000),
                 digest: None,
             },
         ];
         assert_eq!(
             select_asset(&assets, "linux-loongarch64-deb").map(|a| a.name.as_str()),
-            Some("KuroCat-v5.1.7-uos20-kylin-loongarch64.deb")
+            Some("BetaCat-v5.1.7-uos20-kylin-loongarch64.deb")
         );
         assert_eq!(
             select_asset(&assets, "linux-kylin-v10-deb-arm64").map(|a| a.name.as_str()),
-            Some("KuroCat-v5.1.7-kylin-v10-arm64.deb")
+            Some("BetaCat-v5.1.7-kylin-v10-arm64.deb")
         );
         assert_eq!(
             select_asset(&assets, "linux-kylin-v10-deb-amd64").map(|a| a.name.as_str()),
-            Some("KuroCat-v5.1.7-kylin-v10-amd64.deb")
+            Some("BetaCat-v5.1.7-kylin-v10-amd64.deb")
         );
         assert_eq!(
             select_asset(&assets, "linux-deb-arm64").map(|a| a.name.as_str()),
-            Some("KuroCat-v5.1.7-linux-arm64.deb")
+            Some("BetaCat-v5.1.7-linux-arm64.deb")
         );
         assert_eq!(
             select_asset(&assets, "linux-deb-amd64").map(|a| a.name.as_str()),
-            Some("KuroCat-v5.1.7-linux-amd64.deb")
+            Some("BetaCat-v5.1.7-linux-amd64.deb")
         );
     }
 
@@ -1452,25 +1472,25 @@ mod tests {
     fn select_asset_distinguishes_win7_x64_and_x86() {
         let assets = vec![
             GhAsset {
-                name: "KuroCat-v5.1.3-win7-x64-portable.zip".to_string(),
-                browser_download_url: "https://kurocat.org/releases/v5.1.3/KuroCat-v5.1.3-win7-x64-portable.zip".to_string(),
+                name: "BetaCat-v5.1.3-win7-x64-portable.zip".to_string(),
+                browser_download_url: "https://github.com/tianyamignyue/kurocat/releases/download/v5.1.3/BetaCat-v5.1.3-win7-x64-portable.zip".to_string(),
                 size: Some(187971195),
                 digest: None,
             },
             GhAsset {
-                name: "KuroCat-v5.1.3-win7-x86-portable.zip".to_string(),
-                browser_download_url: "https://kurocat.org/releases/v5.1.3/KuroCat-v5.1.3-win7-x86-portable.zip".to_string(),
+                name: "BetaCat-v5.1.3-win7-x86-portable.zip".to_string(),
+                browser_download_url: "https://github.com/tianyamignyue/kurocat/releases/download/v5.1.3/BetaCat-v5.1.3-win7-x86-portable.zip".to_string(),
                 size: Some(170000000),
                 digest: None,
             },
         ];
         assert_eq!(
             select_asset(&assets, "windows-win7").map(|a| a.name.as_str()),
-            Some("KuroCat-v5.1.3-win7-x64-portable.zip")
+            Some("BetaCat-v5.1.3-win7-x64-portable.zip")
         );
         assert_eq!(
             select_asset(&assets, "windows-win7-x86").map(|a| a.name.as_str()),
-            Some("KuroCat-v5.1.3-win7-x86-portable.zip")
+            Some("BetaCat-v5.1.3-win7-x86-portable.zip")
         );
     }
 
@@ -1499,11 +1519,11 @@ mod tests {
     #[test]
     fn http_url_parser_handles_github_endpoints() {
         let (https, host, port, path) =
-            parse_http_url("https://api.github.com/repos/qianyiai/KuroCat/releases/latest").unwrap();
+            parse_http_url("https://api.github.com/repos/tianyamignyue/kurocat/releases/latest").unwrap();
         assert!(https);
         assert_eq!(host, "api.github.com");
         assert_eq!(port, 443);
-        assert_eq!(path, "/repos/qianyiai/KuroCat/releases/latest");
+        assert_eq!(path, "/repos/tianyamignyue/kurocat/releases/latest");
 
         let (https2, host2, port2, path2) =
             parse_http_url("http://127.0.0.1:8080/dl?v=1").unwrap();
@@ -1543,18 +1563,10 @@ mod tests {
     }
 
     #[test]
-    fn user_agent_and_first_run_url_are_formatted_cleanly() {
+    fn user_agent_includes_product_version_and_platform() {
         let ua = user_agent_value();
-        assert!(ua.starts_with(&format!("KuroCat/{} (", CURRENT_VERSION)));
+        assert!(ua.starts_with(&format!("BetaCat/{} (", CURRENT_VERSION)));
         assert!(ua.ends_with(')'));
-        assert_eq!(
-            build_mirror_latest_url(OFFICIAL_API_LATEST, false),
-            OFFICIAL_API_LATEST
-        );
-        assert_eq!(
-            build_mirror_latest_url(OFFICIAL_API_LATEST, true),
-            format!("{}?first=1", OFFICIAL_API_LATEST)
-        );
     }
 
     #[test]
@@ -1562,6 +1574,9 @@ mod tests {
     fn live_check_latest_update_uses_native_http() {
         let info = check_latest_update().expect("native WinHTTP release check should succeed");
         assert!(!info.latest_version.is_empty());
-        assert!(info.download_url.is_some());
+        assert!(info.release_url.starts_with(REPO_RELEASES_PAGE));
+        if let Some(url) = info.download_url {
+            assert!(url.starts_with(&format!("{REPO_RELEASES_PAGE}/download/")));
+        }
     }
 }

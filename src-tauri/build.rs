@@ -1,4 +1,6 @@
 fn main() {
+    let release_version = env!("CARGO_PKG_VERSION").replace('+', "_r");
+    println!("cargo:rustc-env=BETACAT_RELEASE_VERSION={release_version}");
     println!("cargo:rerun-if-env-changed=KUROCAT_YY_THUNKS_OBJ");
     println!("cargo:rerun-if-env-changed=KUROCAT_VC_LTL_LIB");
     println!("cargo:rerun-if-env-changed=KUROCAT_WIN7_OLE32_SHIM_OBJ");
@@ -14,15 +16,15 @@ fn main() {
             for part in shim.split(';') {
                 let trimmed = part.trim();
                 if !trimmed.is_empty() {
-                    println!("cargo:rustc-link-arg-bin=KuroCat={}", trimmed);
+                    println!("cargo:rustc-link-arg-bin=BetaCat={}", trimmed);
                 }
             }
         }
         if let Ok(obj) = std::env::var("KUROCAT_YY_THUNKS_OBJ") {
             let trimmed = obj.trim();
             if !trimmed.is_empty() {
-                println!("cargo:rustc-link-arg-bin=KuroCat={}", trimmed);
-                println!("cargo:rustc-link-arg-bin=KuroCat=/SUBSYSTEM:WINDOWS,6.01");
+                println!("cargo:rustc-link-arg-bin=BetaCat={}", trimmed);
+                println!("cargo:rustc-link-arg-bin=BetaCat=/SUBSYSTEM:WINDOWS,6.01");
             }
         }
     }

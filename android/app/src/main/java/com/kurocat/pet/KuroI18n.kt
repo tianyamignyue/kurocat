@@ -4,7 +4,7 @@ import android.content.Context
 import java.util.Locale
 
 /**
- * Full 9-locale runtime localization for KuroCat Android, matching the 9 desktop languages:
+ * Full 9-locale runtime localization for BetaCat Android, matching the 9 desktop languages:
  * `zh-CN`, `zh-TW`, `en-US`, `ja-JP`, `ko-KR`, `es-ES`, `pt-BR`, `ru-RU`, `de-DE` (+ `auto`).
  */
 object KuroI18n {
@@ -48,9 +48,9 @@ object KuroI18n {
         return try {
             @Suppress("DEPRECATION")
             val vn = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
-            if (!vn.isNullOrBlank()) "v$vn" else "v5.1.7"
+            vn.orEmpty()
         } catch (_: Throwable) {
-            "v5.1.7"
+            ""
         }
     }
 
@@ -85,7 +85,7 @@ object KuroI18n {
         "badge_enabled" to "✓ 已开启",
         "badge_required" to "必选",
         "badge_disabled" to "未开启",
-        "toast_a11y_guide" to "请在「已下载的应用 / 已安装的服务」中开启 KuroCat",
+        "toast_a11y_guide" to "请在「已下载的应用 / 已安装的服务」中开启 BetaCat",
         "toast_need_overlay" to "请先授予「悬浮窗权限」后再开启悬浮桌宠",
         "card_skin" to "外观、渲染与猫条喂食",
         "label_render" to "渲染模式",
@@ -178,10 +178,10 @@ object KuroI18n {
         "card_test" to "现场测试打字 & 密码捂眼",
         "hint_normal" to "在这里随便打几个字，看看上方同步敲键盘…",
         "hint_pwd" to "点这里测试输入密码：猫咪自动闭眼 / 大肥鱼捂眼…",
-        "footer" to "悬浮手势：点键盘敲键 · 按住拖动移位 · 单击猫头摸头 · 双击打开设置\n免费开源 · 官网：kurocat.org",
-        "notif_ch_name" to "KuroCat 悬浮桌宠常驻服务",
+        "footer" to "悬浮手势：点键盘敲键 · 按住拖动移位 · 单击猫头摸头 · 双击打开设置\n免费开源",
+        "notif_ch_name" to "BetaCat 悬浮桌宠常驻服务",
         "notif_ch_desc" to "保持悬浮小猫置顶显示，并在通知栏提供快捷按钮",
-        "notif_title" to "KuroCat 桌宠运行中",
+        "notif_title" to "BetaCat 桌宠运行中",
         "notif_hidden" to "已隐藏 · 点击通知栏「显示」恢复",
         "notif_fishing" to "🎣 帆船钓鱼中 · 点击打开设置切换或退出",
         "notif_locked" to "已锁定触摸穿透 · 下拉点「解锁穿透」即可拖动",
@@ -218,7 +218,7 @@ object KuroI18n {
         "badge_enabled" to "✓ 已開啟",
         "badge_required" to "必選",
         "badge_disabled" to "未開啟",
-        "toast_a11y_guide" to "請在「已下載的應用程式 / 已安裝的服務」中開啟 KuroCat",
+        "toast_a11y_guide" to "請在「已下載的應用程式 / 已安裝的服務」中開啟 BetaCat",
         "toast_need_overlay" to "請先授予「懸浮窗權限」後再開啟懸浮桌寵",
         "card_skin" to "外觀、渲染與貓條餵食",
         "label_render" to "渲染模式",
@@ -311,10 +311,10 @@ object KuroI18n {
         "card_test" to "現場測試打字 & 密碼捂眼",
         "hint_normal" to "在這裡隨便打幾個字，看看上方同步敲鍵盤…",
         "hint_pwd" to "點這裡測試輸入密碼：貓咪自動閉眼 / 大肥魚捂眼…",
-        "footer" to "懸浮手勢：點鍵盤敲鍵 · 按住拖動移位 · 單擊貓頭摸頭 · 雙擊開啟設定\n免費開源 · 官網：kurocat.org",
-        "notif_ch_name" to "KuroCat 懸浮桌寵常駐服務",
+        "footer" to "懸浮手勢：點鍵盤敲鍵 · 按住拖動移位 · 單擊貓頭摸頭 · 雙擊開啟設定\n免費開源",
+        "notif_ch_name" to "BetaCat 懸浮桌寵常駐服務",
         "notif_ch_desc" to "保持懸浮小貓置頂顯示，並在通知列提供快捷按鈕",
-        "notif_title" to "KuroCat 桌寵執行中",
+        "notif_title" to "BetaCat 桌寵執行中",
         "notif_hidden" to "已隱藏 · 點擊通知列「顯示」恢復",
         "notif_fishing" to "🎣 帆船釣魚中 · 點擊開啟設定切換或退出",
         "notif_locked" to "已鎖定觸摸穿透 · 下拉點「解鎖穿透」即可拖動",
@@ -336,14 +336,14 @@ object KuroI18n {
     private val EN_US = mapOf(
         "subtitle" to "{ver} · Transparent Typing Overlay Pet · Open Source",
         "skins_badge" to "7 Skins",
-        "waking" to "🐈‍⬛ Waking KuroCat...",
+        "waking" to "🐈‍⬛ Waking BetaCat...",
         "preview_hint" to "Live Preview · Tap keys, pet head, or feed treat",
         "preview_treat_hint" to "🐟 Drag finger to feed treat · Tap Stop when done",
         "btn_start" to "🚀 Start Floating Pet",
         "btn_stop" to "⏹ Stop Floating Pet",
         "card_perms" to "2-Step Setup (First Time Only)",
         "perm_overlay_title" to "1. Display Over Apps",
-        "perm_overlay_desc" to "Keep KuroCat floating transparently above any app",
+        "perm_overlay_desc" to "Keep BetaCat floating transparently above any app",
         "perm_a11y_title" to "2. Typing Sync & Privacy (Recommended)",
         "perm_a11y_desc" to "Sync typing rhythm & auto-shield password fields (never reads text)",
         "btn_enable" to "Enable",
@@ -351,7 +351,7 @@ object KuroI18n {
         "badge_enabled" to "✓ Active",
         "badge_required" to "Required",
         "badge_disabled" to "Off",
-        "toast_a11y_guide" to "Enable KuroCat under Installed / Downloaded Services",
+        "toast_a11y_guide" to "Enable BetaCat under Installed / Downloaded Services",
         "toast_need_overlay" to "Please grant Display Over Apps permission first",
         "card_skin" to "Appearance, Render & Treat",
         "label_render" to "Render Mode",
@@ -444,10 +444,10 @@ object KuroI18n {
         "card_test" to "Live Typing & Password Shield Test",
         "hint_normal" to "Type here to watch the pet hit keys live...",
         "hint_pwd" to "Tap here to test password privacy shield...",
-        "footer" to "Gestures: Tap keys · Drag to move · Tap head to pet · Double-tap for settings\nFree & Open Source · kurocat.org",
-        "notif_ch_name" to "KuroCat Floating Pet Service",
-        "notif_ch_desc" to "Keeps KuroCat floating on top with quick notification controls",
-        "notif_title" to "KuroCat Active",
+        "footer" to "Gestures: Tap keys · Drag to move · Tap head to pet · Double-tap for settings\nFree & Open Source",
+        "notif_ch_name" to "BetaCat Floating Pet Service",
+        "notif_ch_desc" to "Keeps BetaCat floating on top with quick notification controls",
+        "notif_title" to "BetaCat Active",
         "notif_hidden" to "Hidden · Tap Show to restore",
         "notif_fishing" to "🎣 Fishing on sailboat · Tap for settings",
         "notif_locked" to "Touch-through locked · Tap Unlock to drag",
@@ -556,7 +556,7 @@ object KuroI18n {
         "sw_fps_title" to "🔋 30 FPS 省電力",
         "card_lang" to "言語 / Language",
         "card_test" to "タイピング＆パスワード保護テスト",
-        "notif_title" to "KuroCat 稼働中",
+        "notif_title" to "BetaCat 稼働中",
         "notif_unlock" to "透過解除",
         "notif_lock" to "透過ロック",
         "notif_skin" to "外観切替",
@@ -657,7 +657,7 @@ object KuroI18n {
         "sw_fps_title" to "🔋 30 FPS 절전 모드",
         "card_lang" to "언어 / Language",
         "card_test" to "실시간 타건 & 비밀번호 보호 테스트",
-        "notif_title" to "KuroCat 실행 중",
+        "notif_title" to "BetaCat 실행 중",
         "notif_unlock" to "잠금 해제",
         "notif_lock" to "터치 잠금",
         "notif_skin" to "스킨 변경",
@@ -734,7 +734,7 @@ object KuroI18n {
         "sw_fps_title" to "🔋 Ahorro 30 FPS",
         "card_lang" to "Idioma / Language",
         "card_test" to "Prueba de tecleo y contraseñas",
-        "notif_title" to "KuroCat activo",
+        "notif_title" to "BetaCat activo",
         "notif_unlock" to "Desbloquear",
         "notif_lock" to "Bloquear",
         "notif_skin" to "Aspecto",
@@ -809,7 +809,7 @@ object KuroI18n {
         "sw_fps_title" to "🔋 Economia 30 FPS",
         "card_lang" to "Idioma / Language",
         "card_test" to "Teste de digitação e senha",
-        "notif_title" to "KuroCat ativo",
+        "notif_title" to "BetaCat ativo",
         "notif_unlock" to "Desbloquear",
         "notif_lock" to "Bloquear",
         "notif_skin" to "Visual",
@@ -884,7 +884,7 @@ object KuroI18n {
         "sw_fps_title" to "🔋 Экономия 30 FPS",
         "card_lang" to "Язык / Language",
         "card_test" to "Проверка ввода и защиты пароля",
-        "notif_title" to "KuroCat работает",
+        "notif_title" to "BetaCat работает",
         "notif_unlock" to "Разблок.",
         "notif_lock" to "Сквозной",
         "notif_skin" to "Скин",
@@ -960,7 +960,7 @@ object KuroI18n {
         "sw_fps_title" to "🔋 30 FPS Stromsparmodus",
         "card_lang" to "Sprache / Language",
         "card_test" to "Tipp- & Passwortschutz-Test",
-        "notif_title" to "KuroCat aktiv",
+        "notif_title" to "BetaCat aktiv",
         "notif_unlock" to "Entsperren",
         "notif_lock" to "Sperren",
         "notif_skin" to "Skin",

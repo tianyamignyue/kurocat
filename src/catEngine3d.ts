@@ -3064,6 +3064,23 @@ export class KuroCatEngine3D {
       .applyMatrix4(this.catRoot.matrixWorld);
   }
 
+  private fitTuckedForearm(arm: KuroCatEngine3D['arms'][number], tuck: number): void {
+    const wrist = this.catRoot.worldToLocal(this.tmpPawLocal.copy(arm.hand));
+    const distance = Math.hypot(wrist.x - arm.s * 0.24, wrist.y - 0.16, wrist.z - 0.54);
+    const contact = tuck * (1 - smoothstep(0.10, 0.32, distance));
+    // Curve along the rounded flank while keeping the shoulder and paw anchored.
+    const bend = this.tmpArmOff.set(arm.s * 0.10, 0, 0.14)
+      .multiply(this.catRoot.scale).applyQuaternion(this.catRoot.quaternion);
+    arm.c1.addScaledVector(bend, contact);
+    arm.c2.addScaledVector(bend, 0.55 * contact);
+
+    // Start contact one third down the cubic so the coat yields along the forearm.
+    const upper = this.tmpArmOff.copy(arm.shoulder).multiplyScalar(8).addScaledVector(arm.c1, 12)
+      .addScaledVector(arm.c2, 6).add(arm.hand).multiplyScalar(1 / 27);
+    this.catRoot.worldToLocal(upper);
+    this.furSystem.setBellyContact(arm.s, upper, wrist, contact);
+  }
+
   /**
    * Pushes spine bend + rigid head rotation to the GPU CAT_BODY vertex shader (zero CPU loop,
    * zero computeVertexNormals, zero per-frame PCIe vertex upload!).
@@ -3757,6 +3774,7 @@ export class KuroCatEngine3D {
       arm.hand.copy(pawTrack.pos);
       arm.c1.copy(arm.shoulder).lerp(arm.hand, 0.36);
       arm.c2.copy(arm.shoulder).lerp(arm.hand, 0.72);
+      this.fitTuckedForearm(arm, 1);
       arm.limb.update(
         (uu, out) => {
           const m = 1 - uu;
@@ -3768,10 +3786,10 @@ export class KuroCatEngine3D {
             m2 * m * arm.shoulder.z + 3 * m2 * uu * arm.c1.z + 3 * m * u2 * arm.c2.z + u2 * uu * arm.hand.z,
           );
         },
-        (uu) => DESK_CAT_SIZE * mix(0.118, 0.082, smoothstep(0.0, 0.88, uu)) * mix(1.0, 0.76, 1 - uu * 0.4),
+        (uu) => DESK_CAT_SIZE * mix(0.118, 0.082, smoothstep(0.0, 0.88, uu)),
       );
       arm.paw.position.set(arm.hand.x, arm.hand.y - 0.010, arm.hand.z + 0.014);
-      arm.paw.scale.set(0.120, 0.078, 0.112).multiplyScalar(DESK_CAT_SIZE);
+      arm.paw.scale.set(0.126, 0.080, 0.118).multiplyScalar(DESK_CAT_SIZE);
       arm.paw.rotation.set(0, 0, 0);
     }
     for (let i = 0; i < this.tailRestPts.length; i++) {
@@ -7602,16 +7620,15 @@ export class KuroCatEngine3D {
 
       // Soft sculpted plush paw resting cleanly right behind top edge of keyboard when calm,
       // lifted upright covering both eyes in privacy mode, drooping when scruffed, or gripping screen border!
-      const pawScale = DESK_CAT_SIZE * mix(1.0, 0.94, tuck);
       arm.paw.position.set(
         arm.hand.x,
         arm.hand.y - 0.010 * peekCalm * (1 - privacyCover) + 0.028 * privacyCover,
         arm.hand.z + 0.014 * peekCalm * (1 - privacyCover) + 0.024 * privacyCover,
       );
       arm.paw.scale.set(
-        mix(mix(mix(0.126, 0.114, scruffBlend), 0.102, peek), 0.168, privacyCover) * pawScale,
-        mix(mix(mix(0.080, 0.094, scruffBlend), 0.142, peek), 0.084, privacyCover) * pawScale,
-        mix(mix(0.118, 0.112, scruffBlend), 0.158, privacyCover) * pawScale,
+        mix(mix(mix(0.126, 0.114, scruffBlend), 0.102, peek), 0.168, privacyCover) * DESK_CAT_SIZE,
+        mix(mix(mix(0.080, 0.094, scruffBlend), 0.142, peek), 0.084, privacyCover) * DESK_CAT_SIZE,
+        mix(mix(0.118, 0.112, scruffBlend), 0.158, privacyCover) * DESK_CAT_SIZE,
       );
       const baseRx = scruffBlend * 0.64;
       const baseRy =
@@ -7661,6 +7678,7 @@ export class KuroCatEngine3D {
       const { x: wristEndX, y: wristEndY, z: wristEndZ } = wrist;
 
       if (action === 'point' || action === 'sweep') this.armIk.apply(arm, wrist, this.catRoot.matrixWorld, action, gestureWeight);
+      this.fitTuckedForearm(arm, tuck);
 
       arm.limb.update(
         (u, out) => {
@@ -7677,7 +7695,6 @@ export class KuroCatEngine3D {
         // Cute chubby plush kitten arms (keep wrist plump & flush across bezel in Edge-Peek!)
         (u) =>
           DESK_CAT_SIZE * mix(0.118, mix(0.082, 0.094, peek), smoothstep(0.0, 0.88, u)) *
-          mix(1.0, 0.76, tuck * (1 - u * 0.4)) *
           mix(1.0, 0.88, scruffBlend * (1 - u * 0.35)) *
           mix(1.0, 0.96, peek) * (1 - 0.50 * gestureWeight * smoothstep(0.75, 1, u)),
       );
