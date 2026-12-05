@@ -17,6 +17,8 @@
     "breed_collapse_title": "キャラクター一覧を開閉",
     "section_style": "スタイル・描画",
     "render_mode_short": "描画モード",
+    "render_fur": "産毛",
+    "render_fur_title": "PBR 毛皮、二層の産毛と輪郭の毛、リムライト",
     "render_3d_short": "3D 立体",
     "render_2d_short": "2D クラシック",
     "collar_short": "首輪ベル",

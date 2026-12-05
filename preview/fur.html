@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>猫咪毛皮对比</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #e9edf0; color: #222c34; font-family: Inter, "Microsoft YaHei", sans-serif; }
+      main { max-width: 1000px; margin: auto; padding: 14px; }
+      h1 { margin: 0 0 10px; font-size: 21px; }
+      nav { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; }
+      label, select { cursor: pointer; }
+      select { font: inherit; padding: 4px 8px; }
+      .viewport { display: grid; place-items: center; overflow: hidden; background: #f6f7f8;
+        height: min(79vh, 780px); border-radius: 12px; }
+      .viewport.dark { background: #242932; }
+      iframe { display: block; border: 0; width: 100%; height: 100%; }
+      .viewport.closeup iframe { width: 140%; height: 140%; align-self: start; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>猫咪毛皮对比</h1>
+      <nav aria-label="毛皮对比选项">
+        <label>花色 <select id="breed" disabled><option value="tuxedo">奶牛猫</option></select></label>
+        <label>毛皮 <select id="detail">
+          <option value="classic">经典 3D</option>
+          <option value="base">PBR 底毛</option>
+          <option value="fins">底毛 + 轮廓毛</option>
+          <option value="shells" selected>轮廓毛 + 双层绒毛</option>
+        </select></label>
+        <label>视角 <select id="azimuth">
+          <option value="0">正面</option><option value="-35">左侧 35°</option><option value="35">右侧 35°</option>
+        </select></label>
+        <label><input id="closeup" type="checkbox" checked>近景</label>
+        <label><input id="paused" type="checkbox">定格对比</label>
+        <label><input id="dark" type="checkbox">深色背景</label>
+      </nav>
+      <div class="viewport closeup"><iframe title="猫咪毛皮实时预览"
+        src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=fur&amp;scale=0.92&amp;detail=compare"></iframe></div>
+    </main>
+    <script>
+      const frame = document.querySelector('iframe');
+      const viewport = frame.parentElement;
+      const breed = document.querySelector('#breed');
+      function update() {
+        viewport.classList.toggle('dark', document.querySelector('#dark').checked);
+        viewport.classList.toggle('closeup', document.querySelector('#closeup').checked);
+        const paused = document.querySelector('#paused').checked;
+        const angle = document.querySelector('#azimuth');
+        angle.disabled = paused;
+        frame.contentWindow.postMessage({ type: 'fur-comparison',
+          breed: breed.value, detail: document.querySelector('#detail').value, azimuth: Number(angle.value), paused }, location.origin);
+      }
+      document.querySelector('nav').addEventListener('change', update);
+      window.addEventListener('message', event => {
+        if (event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.type !== 'fur-comparison-ready') return;
+        const selected = breed.value;
+        breed.replaceChildren(...event.data.breeds.map(cat => new Option(cat.name, cat.id)));
+        breed.value = selected;
+        breed.disabled = false;
+        update();
+      });
+    </script>
+  </body>
+</html>

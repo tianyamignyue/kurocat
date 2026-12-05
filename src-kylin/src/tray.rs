@@ -192,9 +192,14 @@ pub fn build_tray_items(s: &AppSettings, paused: bool) -> Vec<TrayItemSpec> {
     // Appearance & Interaction submenu
     items.push(TrayItemSpec::submenu_start(t(lang, "tray.interact_menu")));
     items.push(TrayItemSpec::check(
+        "render:fur",
+        t(lang, "menu.render_fur"),
+        s.render_mode == "fur",
+    ));
+    items.push(TrayItemSpec::check(
         "render:3d",
         t(lang, "menu.render_3d"),
-        s.render_mode != "2d",
+        s.render_mode == "3d",
     ));
     items.push(TrayItemSpec::check(
         "render:2d",

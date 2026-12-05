@@ -17,6 +17,8 @@
     "breed_collapse_title": "Expandir / contraer lista de personajes",
     "section_style": "Estilo y motor",
     "render_mode_short": "Motor",
+    "render_fur": "Pelaje",
+    "render_fur_title": "Pelaje PBR de dos capas con pelos en el contorno y luz de recorte",
     "render_3d_short": "3D",
     "render_2d_short": "2D",
     "collar_short": "Collar",

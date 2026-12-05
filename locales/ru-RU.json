@@ -17,6 +17,8 @@
     "breed_collapse_title": "Развернуть / свернуть список персонажей",
     "section_style": "Стиль и рендер",
     "render_mode_short": "Рендер",
+    "render_fur": "Мех",
+    "render_fur_title": "Двухслойный PBR-мех с волосками по контуру и контровым светом",
     "render_3d_short": "3D",
     "render_2d_short": "2D",
     "collar_short": "Ошейник",

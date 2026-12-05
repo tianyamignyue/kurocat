@@ -12,7 +12,8 @@ import {
   type AgentCompanionEvent,
 } from './agentCompanion';
 import { applyPetInteraction, type PetInteractionEvent } from './petInteraction';
-import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
+import type { CatSkinConfig } from './catSkins';
+import { BUILTIN_WEB_CATS } from './builtinCats';
 import {
   buildNameTagConfigForCat,
   isNameTagMaterial,
@@ -24,6 +25,7 @@ import {
 import { isKeyboardLayoutId, normalizeKeyboardLayout, type KeyboardLayoutId } from './keyboardLayout';
 import { onLocaleLoaded, setActiveLocale } from './i18n';
 import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
+import type { FurDetailMode } from './furVolume3d';
 import type { GamepadInputState } from './keyboard3d';
 import {
   DEFAULT_OBS_EYE_ANCHOR,
@@ -34,7 +36,8 @@ import {
   type ObsEyeAnchor,
 } from './obsEyeAnchor';
 
-type ObsRenderMode = '2d' | '3d';
+import { apply3DRenderMode, parseRenderMode, type RenderMode } from './renderMode';
+
 type ObsHeadphoneMode = 'auto' | 'on' | 'off';
 type LiveChromaColor = 'blue' | 'green' | 'magenta';
 
@@ -64,7 +67,7 @@ interface ObsAppSettings {
   keyboardOrientation?: KeyboardOrientation;
   tailKeyMode?: TailKeyMode;
   tailKeyIds?: string[];
-  renderMode?: ObsRenderMode;
+  renderMode?: RenderMode;
   collarColor?: CollarColorId;
   catNameTags?: CatNameTagMap;
   headphoneMode?: ObsHeadphoneMode;
@@ -161,6 +164,34 @@ catAudio.setTypingSoundEnabled(false);
 
 // Optional query overrides for streamers (e.g. /obs?mode=3d&collar=red&scale=1.15&bubbles=0&breed=ragdoll&layout=108&orient=viewer&bg=blue&anchor=bottom-left)
 const params = new URLSearchParams(window.location.search);
+const furComparison = params.get('preview') === '1' && params.get('detail') === 'compare';
+let previewDetail: FurDetailMode | 'classic' = 'shells';
+let previewAzimuth = 0;
+let previewPaused = false;
+if (furComparison) {
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'fur-comparison') return;
+    const { breed, detail, paused, azimuth } = event.data;
+    if (detail !== 'base' && detail !== 'fins' && detail !== 'shells' && detail !== 'classic') return;
+    previewDetail = detail;
+    if (breed !== overrideBreed && catList.some(cat => cat.id === breed && wantsObs3D(cat, 'fur'))) {
+      overrideBreed = breed;
+      applyState();
+    }
+    if (!engine3d) return;
+    engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail);
+    if (!paused && (azimuth === 0 || azimuth === 35 || azimuth === -35) && azimuth !== previewAzimuth) {
+      engine3d.addOrbitDelta(azimuth - previewAzimuth, 0);
+      previewAzimuth = azimuth;
+    }
+    if (paused !== previewPaused) {
+      previewPaused = paused;
+      if (paused) engine3d.stop();
+      else engine3d.start();
+    }
+    engine3d.renderSnapshot();
+  });
+}
 const isLiveMode = params.get('live') === '1' || params.get('live') === 'true';
 const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 const overrideEyeAnchor: ObsEyeAnchor | null =
@@ -168,14 +199,9 @@ const overrideEyeAnchor: ObsEyeAnchor | null =
   parseObsEyeAnchor(params.get('pos')) ??
   parseObsEyeAnchor(params.get('eyeAnchor'));
 const overrideBg = parseChromaColor(params.get('bg'));
-const overrideBreed = params.get('breed')?.trim() || null;
+let overrideBreed = params.get('breed')?.trim() || null;
 const overrideModeRaw = params.get('mode')?.trim().toLowerCase() || null;
-const overrideMode: ObsRenderMode | null =
-  overrideModeRaw === '3d' || overrideModeRaw === '3d-flat'
-    ? '3d'
-    : overrideModeRaw === '2d'
-      ? '2d'
-      : null;
+const overrideMode = parseRenderMode(overrideModeRaw);
 const overrideCollarRaw = params.get('collar')?.trim().toLowerCase() || null;
 const overrideCollar: CollarColorId | null =
   overrideCollarRaw === 'none' ||
@@ -232,7 +258,7 @@ const tauriInitPromise = new Promise<void>((resolve) => {
   resolveTauriInit = resolve;
 });
 
-let catList: CatSkinConfig[] = [...DEFAULT_BUILTIN_CATS];
+let catList: CatSkinConfig[] = [...BUILTIN_WEB_CATS];
 let resolvedObsLocale: string | null = null;
 let currentSettings: ObsAppSettings = {
   scale: 1,
@@ -403,15 +429,15 @@ function computeObsGamepadOn(activeCat: CatSkinConfig | undefined): boolean {
   return gamepadActive;
 }
 
-function wantsObs3D(activeCat: CatSkinConfig | undefined, mode: ObsRenderMode): boolean {
-  return mode === '3d' &&
+function wantsObs3D(activeCat: CatSkinConfig | undefined, mode: RenderMode): boolean {
+  return mode !== '2d' &&
     !webglBlocked &&
     activeCat?.id !== 'dafeiyu';
 }
 
 function syncObs3D(
   activeCat: CatSkinConfig | undefined,
-  mode: ObsRenderMode,
+  mode: RenderMode,
   collar: CollarColorId,
   nameTagCfg: CatNameTagConfig,
   layout: KeyboardLayoutId,
@@ -435,7 +461,11 @@ function syncObs3D(
 
   if (engine3d) {
     engine3d.showKeyBubbles = showBubbles;
-    engine3d.setRenderStyle('3d');
+    if (furComparison) {
+      engine3d.setRenderStyle('3d', previewDetail !== 'classic', previewDetail === 'classic' ? 'base' : previewDetail);
+    } else {
+      apply3DRenderMode(engine3d, mode);
+    }
     if (activeCat && !engine3d.isHandoverActive()) engine3d.setCatSkin(activeCat);
     engine3d.setCollar(activeCat?.id === 'dafeiyu' ? 'none' : collar);
     engine3d.setNameTag(nameTagCfg);
@@ -460,6 +490,10 @@ function syncObs3D(
       engine3d.resize();
       engine3d.start();
       active3d = true;
+      if (furComparison) {
+        const breeds = catList.filter(cat => wantsObs3D(cat, 'fur')).map(({ id, name }) => ({ id, name }));
+        parent.postMessage({ type: 'fur-comparison-ready', breeds }, location.origin);
+      }
     }
     return;
   }
@@ -469,7 +503,10 @@ function syncObs3D(
       .then(({ KuroCatEngine3D }) => {
         engine3d = new KuroCatEngine3D(canvas3d, { embedded: false });
         engine3d.setChromaKeyBg(getActiveChromaHex());
-        window.addEventListener('resize', () => engine3d?.resize());
+        window.addEventListener('resize', () => {
+          engine3d?.resize();
+          if (previewPaused) engine3d?.renderSnapshot();
+        });
         applyState();
       })
       .catch(() => {
@@ -500,8 +537,7 @@ function applyState(): void {
     : [...DEFAULT_TAIL_KEY_IDS];
   const showBubbles =
     overrideBubbles !== null ? overrideBubbles : currentSettings.showKeyBubbles !== false;
-  const mode: ObsRenderMode =
-    overrideMode || (currentSettings.renderMode === '2d' ? '2d' : '3d');
+  const mode = overrideMode ?? parseRenderMode(currentSettings.renderMode) ?? '3d';
   const collar: CollarColorId =
     overrideCollar ||
     (currentSettings.collarColor === 'red' ||
@@ -537,10 +573,10 @@ function applyState(): void {
   const prevObsId = appliedObsCatId;
   const prevObsSkin = appliedObsCatSkin;
   const obsBreedChanged = prevObsId !== null && prevObsId !== nextObsId;
-  const allowObsHandover = currentSettings.laoWuHandover !== false && !privacyActive;
+  const allowObsHandover = !furComparison && currentSettings.laoWuHandover !== false && !privacyActive;
 
   engine.setCatAppearance(nextObsId, activeCat);
-  if (!allowObsHandover || mode !== '3d' || nextObsId === 'dafeiyu' || webglBlocked) {
+  if (!allowObsHandover || mode === '2d' || nextObsId === 'dafeiyu' || webglBlocked) {
     engine3d?.cancelHandover();
   } else if (
     obsBreedChanged &&
@@ -942,5 +978,5 @@ if (isLiveMode && isTauriRuntime) {
   void connectTauriLive();
 } else {
   resolveTauriInit();
-  connectStream();
+  if (params.get('preview') !== '1') connectStream();
 }

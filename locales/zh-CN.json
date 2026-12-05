@@ -17,6 +17,8 @@
     "breed_collapse_title": "展开 / 折叠角色列表",
     "section_style": "装扮与画面",
     "render_mode_short": "渲染模式",
+    "render_fur": "绒毛",
+    "render_fur_title": "PBR 毛皮、双层绒毛、轮廓毛与轮廓光",
     "render_3d_short": "3D 立体",
     "render_2d_short": "2D 经典",
     "collar_short": "项圈铃铛",

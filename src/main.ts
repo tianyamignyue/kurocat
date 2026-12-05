@@ -66,7 +66,8 @@ import {
   t,
 } from './i18n';
 
-type DesktopRenderMode = '2d' | '3d';
+import { apply3DRenderMode, isRenderMode, type RenderMode } from './renderMode';
+
 type HeadphoneMode = 'auto' | 'on' | 'off';
 
 interface AppSettings {
@@ -106,7 +107,7 @@ interface AppSettings {
   liveCaptureEnabled?: boolean;
   liveChromaColor?: 'blue' | 'green' | 'magenta';
   liveHidePet?: boolean;
-  renderMode?: DesktopRenderMode;
+  renderMode?: RenderMode;
   collarColor?: CollarColorId;
   catNameTags?: CatNameTagMap;
   headphoneMode?: HeadphoneMode;
@@ -1498,7 +1499,7 @@ function syncEngine3DState(): void {
       : 'none';
 
   engine3d.showKeyBubbles = settings.showKeyBubbles;
-  engine3d.setRenderStyle('3d');
+  apply3DRenderMode(engine3d, settings.renderMode ?? '3d');
   if (activeCat && !engine3d.isHandoverActive()) {
     engine3d.setCatSkin(activeCat);
   }
@@ -2115,7 +2116,7 @@ function syncMenuUI(): void {
     }
     renderBreedPills();
 
-    const renderMode: DesktopRenderMode = settings.renderMode === '2d' ? '2d' : '3d';
+    const renderMode = settings.renderMode ?? '3d';
     menuEl.querySelectorAll<HTMLButtonElement>('[data-rendermode]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.rendermode === renderMode);
     });
@@ -2502,7 +2503,7 @@ async function confirmTailPicker(): Promise<void> {
 }
 
 async function applySettingsPatch(patch: Partial<AppSettings>): Promise<void> {
-  if (patch.renderMode === '3d') {
+  if (patch.renderMode && patch.renderMode !== '2d') {
     webgl3dUnavailable = false;
   }
   const seq = ++settingsPatchSeq;
@@ -4542,7 +4543,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const renderModeAttr = target.dataset.rendermode;
-    if (renderModeAttr === '2d' || renderModeAttr === '3d') {
+    if (isRenderMode(renderModeAttr)) {
       void applySettingsPatch({ renderMode: renderModeAttr });
       return;
     }
