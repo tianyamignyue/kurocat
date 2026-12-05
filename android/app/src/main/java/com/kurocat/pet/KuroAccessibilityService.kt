@@ -125,7 +125,7 @@ class KuroAccessibilityService : AccessibilityService(), KuroPetListener {
             "swiftkey",
             "wetype",
             "qqpinyin",
-            "com.kurocat.pet",
+            "com.betacat.pet",
         )
 
         private val NON_IME_SUFFIXES = arrayOf(

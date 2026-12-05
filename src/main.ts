@@ -1,3 +1,4 @@
+import { version as packageVersion } from '../package.json';
 import './pet.css';
 import type { PadPoint } from './trackpad';
 import { syncDeskOptions } from './deskOptions';
@@ -178,7 +179,7 @@ function saveDismissedVersion(version: string): void {
   }
 }
 
-let appVersion = '5.1.5';
+let appVersion = packageVersion.replace('+', '_r');
 let latestUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let dismissedVersion: string | null = loadDismissedVersion();
@@ -1855,7 +1856,7 @@ function formatHeaderCatName(cat: CatSkinConfig): string {
     cat.emoji && displayName.startsWith(cat.emoji)
       ? displayName.slice(cat.emoji.length).trimStart()
       : displayName;
-  return `${emoji} KuroCat ${bareName}`;
+  return `${emoji} BetaCat ${bareName}`;
 }
 
 function renderBreedPills(): void {
@@ -2230,7 +2231,7 @@ function syncMenuUI(): void {
 
     const updateLabelEl = document.getElementById('update-btn-label');
     if (updateLabelEl) {
-      updateLabelEl.textContent = t('menu.check_update', { ver: appVersion }).replace(/\s*v[\d.]+$/i, '');
+      updateLabelEl.textContent = t('menu.check_update', { ver: appVersion }).replace(/\s*V[\d.]+(?:_r\d+)?$/i, '');
     }
   }
 
@@ -2581,7 +2582,7 @@ async function createDesktopShortcut(): Promise<void> {
       hint.textContent = t('menu.created_hint');
       hint.classList.add('copied');
       setTimeout(() => {
-        hint.textContent = 'KuroCat';
+        hint.textContent = 'BetaCat';
         hint.classList.remove('copied');
       }, 1800);
     }
@@ -2600,7 +2601,7 @@ function setUpdateHint(text: string, mode: 'default' | 'ready' | 'error' = 'defa
 }
 
 function formatAvailableUpdateText(ver: string): string {
-  return window.innerWidth < 250 ? `⬆ v${ver}` : `✨ ${t('toast.available', { ver })}`;
+  return window.innerWidth < 250 ? `⬆ V${ver}` : `✨ ${t('toast.available', { ver })}`;
 }
 
 function formatLockedToastText(_startup = false): string {
@@ -2755,7 +2756,7 @@ function handleUpdateProgressEvent(ev: UpdateProgressEvent, fromManual = false):
       updateBusy = false;
       if (latestUpdateInfo?.hasUpdate) {
         const ver = latestUpdateInfo.latestVersion;
-        setUpdateHint(`⬆ v${ver}`, 'ready');
+        setUpdateHint(`⬆ V${ver}`, 'ready');
         if (fromManual || dismissedVersion !== ver) {
           showUpdateToast(formatAvailableUpdateText(ver), {
             showInstall: Boolean(latestUpdateInfo.downloadUrl),
@@ -2767,7 +2768,7 @@ function handleUpdateProgressEvent(ev: UpdateProgressEvent, fromManual = false):
       break;
     case 'up_to_date':
       updateBusy = false;
-      setUpdateHint(`✓ v${appVersion}`);
+      setUpdateHint(`✓ V${appVersion}`);
       showUpdateToast(`✓ ${t('toast.up_to_date', { ver: appVersion })}`, { autoHideMs: 2600, kind: 'transient' });
       break;
     case 'downloading':
@@ -2793,7 +2794,7 @@ async function triggerInstallUpdate(): Promise<void> {
   if (updateBusy || !latestUpdateInfo || !latestUpdateInfo.hasUpdate) return;
   updateBusy = true;
   closeContextMenu();
-  showUpdateToast(`⏳ 正在下载 v${latestUpdateInfo.latestVersion}...`, { busy: true });
+  showUpdateToast(`⏳ 正在下载 V${latestUpdateInfo.latestVersion}...`, { busy: true });
   setUpdateHint('下载中...', 'ready');
   try {
     await invoke('install_update', { info: latestUpdateInfo });
@@ -2854,7 +2855,7 @@ async function bootstrap(): Promise<void> {
     }
     if (loadedVer) {
       appVersion = loadedVer;
-      setUpdateHint(`v${appVersion}`);
+      setUpdateHint(`V${appVersion}`);
     }
     if (resolvedLoc) {
       resolvedBackendLocale = resolvedLoc;
@@ -2904,7 +2905,7 @@ async function bootstrap(): Promise<void> {
 
   btnToastOpenEl.addEventListener('click', (e) => {
     e.stopPropagation();
-    const url = latestUpdateInfo?.releaseUrl || 'https://github.com/qianyiai/KuroCat/releases/latest';
+    const url = latestUpdateInfo?.releaseUrl || 'https://github.com/tianyamignyue/kurocat/releases/latest';
     void invoke('open_release_page', { url });
   });
 
@@ -5014,7 +5015,7 @@ async function bootstrap(): Promise<void> {
     const cachedUpd = await invoke<UpdateInfo | null>('get_cached_update_info');
     if (cachedUpd?.hasUpdate) {
       latestUpdateInfo = cachedUpd;
-      setUpdateHint(`⬆ v${cachedUpd.latestVersion}`, 'ready');
+      setUpdateHint(`⬆ V${cachedUpd.latestVersion}`, 'ready');
       if (updateToastEl.classList.contains('hidden')) {
         showPendingUpdateToast();
       }

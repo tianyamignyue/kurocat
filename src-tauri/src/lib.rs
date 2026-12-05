@@ -1092,7 +1092,7 @@ pub fn shutdown_pet_windows() {
     release_single_instance_lock();
 }
 
-/// Synchronizes the dedicated borderless chroma-key capture window (`KuroCat Live`) used by
+/// Synchronizes the dedicated borderless chroma-key capture window (`BetaCat Live`) used by
 /// Douyin / Kuaishou / Huya / Bilibili Live Companion Window Capture + Chroma Key.
 /// Always builds new WebView2 windows on a background thread guarded by `live_creating` so
 /// synchronous Tauri commands and tray menu handlers never deadlock the Windows UI message loop.
@@ -1158,7 +1158,7 @@ pub fn sync_live_capture_window(app: &AppHandle, enabled: bool, layout: &str) {
             "live",
             tauri::WebviewUrl::App("obs.html?live=1".into()),
         )
-        .title("KuroCat Live")
+        .title("BetaCat Live")
         .inner_size(lw, lh)
         .min_inner_size(240.0, 170.0)
         .decorations(false)
@@ -1463,7 +1463,7 @@ fn win_trim_process_tree_working_set(force: bool) {
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA};
 
     unsafe {
-        // Keep KuroCat.exe's own working set hot in RAM so WH_MOUSE_LL / WH_KEYBOARD_LL hooks,
+        // Keep BetaCat.exe's own working set hot in RAM so WH_MOUSE_LL / WH_KEYBOARD_LL hooks,
         // input dispatch, and the hit-test thread never suffer hard page-fault stalls (#152).
         // Only trim WebView2 child processes (browser / GPU / renderer / utility) assigned to
         // our Job Object so Chromium sheds cold V8, Blink, and Skia working-set pages.
@@ -1579,7 +1579,7 @@ fn get_gamepad_active() -> bool {
 fn get_mcp_config() -> String {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "KuroCat.exe".to_string());
+        .unwrap_or_else(|_| "BetaCat.exe".to_string());
     // Pure, conflict-free Stdio MCP config (compatible with Antigravity, Claude Desktop/Code,
     // Cursor, Codex, WorkBuddy, Windsurf, Trae; HTTP Streamable endpoint is also live on /mcp).
     serde_json::to_string_pretty(&serde_json::json!({
@@ -1601,7 +1601,7 @@ fn get_agent_hooks_config(state: State<'_, AppState>) -> String {
     };
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "KuroCat.exe".to_string());
+        .unwrap_or_else(|_| "BetaCat.exe".to_string());
     let claude_cmd = format!("\"{}\" --hook --source Claude", exe);
     let windsurf_cmd = format!("\"{}\" --hook --source Windsurf", exe);
     let wb_cmd = format!("\"{}\" --hook --source WorkBuddy", exe);
@@ -1744,16 +1744,16 @@ fn get_agent_hooks_config(state: State<'_, AppState>) -> String {
     let upgrade = companion_hooks::upgrade_instructions(chinese);
     if chinese {
         format!(
-            "请帮我把桌面宠物 KuroCat 的**任务状态联动**接入你当前运行的客户端（请自动判断你是 DeepSeek Harness (`dsh`) / OpenCode / Cursor / Windsurf / Claude Code / Codex / Antigravity / Gemini CLI / VS Code Copilot / WorkBuddy / 千问 / 豆包工作版 / Trae 等，目标是干活时桌宠自动敲键盘，思考/待确认/出错/任务完成时实时气泡提醒）：\n\
+            "请帮我把桌面宠物 BetaCat 的**任务状态联动**接入你当前运行的客户端（请自动判断你是 DeepSeek Harness (`dsh`) / OpenCode / Cursor / Windsurf / Claude Code / Codex / Antigravity / Gemini CLI / VS Code Copilot / WorkBuddy / 千问 / 豆包工作版 / Trae 等，目标是干活时桌宠自动敲键盘，思考/待确认/出错/任务完成时实时气泡提醒）：\n\
             1. **情况 A — 无本地 hooks 配置文件的客户端（如豆包工作版、未开放 hooks 的桌面 Agent）**：\n\
                - **不要修改别的客户端配置，也不要在项目/桌面目录创建临时 `.ps1` 或 `.json` 脚本文件**；\n\
                - 请直接把下方 `doubao_work_setup.memory_rule` **保存为你的跨会话长期偏好/记忆**，统一通过 UTF-8 JSON 调用本地 `POST http://127.0.0.1:{}/hook` 同步 `working / waiting / error / done`。\n\
             2. **情况 B — 支持原生插件或本地 hooks 的客户端**：只合并当前客户端的配置，保留用户自定义项。{upgrade}\n\
-               - **DeepSeek Harness (`dsh`)**：**不要只配 MCP 让模型手动汇报！**KuroCat 已自动生成零依赖原生 Cordis 插件 `dsh-kurocat`：若你是 DSH 官方桌面端，请提醒我直接在左侧「插件 → 添加插件」粘贴 `deepseek_harness_plugin.desktop_ui_tgz_path`（或执行 `install_desktop_command`）；若你是 WebUI/CLI，请执行 `install_web_command` / `install_cli_command` 并提醒重启 `dsh`（同时保留 `mcpServers.kurocat`），零 Token 实时同步思考、每步工具、Todo 进度、审批与完成！\n\
+               - **DeepSeek Harness (`dsh`)**：**不要只配 MCP 让模型手动汇报！**BetaCat 已自动生成零依赖原生 Cordis 插件 `dsh-kurocat`：若你是 DSH 官方桌面端，请提醒我直接在左侧「插件 → 添加插件」粘贴 `deepseek_harness_plugin.desktop_ui_tgz_path`（或执行 `install_desktop_command`）；若你是 WebUI/CLI，请执行 `install_web_command` / `install_cli_command` 并提醒重启 `dsh`（同时保留 `mcpServers.kurocat`），零 Token 实时同步思考、每步工具、Todo 进度、审批与完成！\n\
                - **OpenCode**：**不要只配 MCP！**请把 `opencode_plugin.source_file` 复制到 `~/.config/opencode/plugins/kurocat.js` 并提醒重启 OpenCode（零 Token 实时监听工具、会话与权限）\n\
                - **Cursor**：在 `~/.cursor/hooks.json` 合并写入 `cursor_hooks_json` 的 `version` 与 `hooks`（扁平结构，不要套用 Claude Code 嵌套结构），并保留 `mcpServers.kurocat`\n\
                - **Windsurf**：在 `~/.codeium/windsurf/hooks.json` 合并写入 `windsurf_hooks_json.hooks`（snake_case 原生事件名）\n\
-               - **OpenAI Codex CLI**：`~/.codex/config.toml`（合并 `codex_config_toml`，移除旧 KuroCat notify 转发，保留其他通知）+ `~/.codex/hooks.json`（用 `codex_hooks_json.hooks` 替换旧 KuroCat 命令 hook）\n\
+               - **OpenAI Codex CLI**：`~/.codex/config.toml`（合并 `codex_config_toml`，移除旧 BetaCat notify 转发，保留其他通知）+ `~/.codex/hooks.json`（用 `codex_hooks_json.hooks` 替换旧 BetaCat 命令 hook）\n\
                - **Claude Code**：`~/.claude/settings.json` 合并 `claude_code_hooks.hooks` + `mcpServers.kurocat`\n\
                - **Antigravity（反重力）**：`~/.gemini/config/mcp_config.json` + `~/.gemini/config/hooks.json`（合并 `antigravity_hooks_json[\"kurocat-companion\"]`）\n\
                - **Gemini CLI**：`~/.gemini/settings.json` 合并 `gemini_cli_hooks.hooks`（原生 `BeforeAgent`/`BeforeTool`/`AfterTool`/`AfterAgent`，超时单位为毫秒）\n\
@@ -1766,23 +1766,23 @@ fn get_agent_hooks_config(state: State<'_, AppState>) -> String {
         )
     } else {
         format!(
-            "Please configure **live task-status sync** for the KuroCat desktop pet on your current client (auto-detect whether you are DeepSeek Harness (`dsh`), OpenCode, Cursor, Windsurf, Claude Code, OpenAI Codex CLI, Antigravity, Gemini CLI, GitHub Copilot / VS Code, WorkBuddy/CodeBuddy, Qwen Code, Doubao Work, etc., so the pet auto-types while working and alerts on thinking/waiting/error/done):\n\
+            "Please configure **live task-status sync** for the BetaCat desktop pet on your current client (auto-detect whether you are DeepSeek Harness (`dsh`), OpenCode, Cursor, Windsurf, Claude Code, OpenAI Codex CLI, Antigravity, Gemini CLI, GitHub Copilot / VS Code, WorkBuddy/CodeBuddy, Qwen Code, Doubao Work, etc., so the pet auto-types while working and alerts on thinking/waiting/error/done):\n\
             1. **Case A — Clients without local hooks config files (e.g. Doubao Work)**:\n\
                - **Do NOT touch other clients' config files and do NOT create temporary `.ps1`/`.json` scripts in my workspace**;\n\
                - Save `doubao_work_setup.memory_rule` into your **long-term memory / preferences** so future chats automatically POST UTF-8 JSON to `http://127.0.0.1:{}/hook` (`working` / `waiting` / `error` / `done`).\n\
             2. **Case B — Clients with native plugins or local hooks config**: merge only the current client's configuration and preserve user-defined entries. {upgrade}\n\
-               - **DeepSeek Harness (`dsh`)**: **Do NOT rely on manual MCP status calls.** KuroCat auto-generated the zero-dependency native Cordis plugin `dsh-kurocat`: for DSH Desktop App, paste `deepseek_harness_plugin.desktop_ui_tgz_path` into **Plugins -> Add Plugin** (or run `install_desktop_command`); for WebUI/CLI, run `install_web_command` / `install_cli_command` and restart `dsh` once for full zero-token real-time session/event sync!\n\
+               - **DeepSeek Harness (`dsh`)**: **Do NOT rely on manual MCP status calls.** BetaCat auto-generated the zero-dependency native Cordis plugin `dsh-kurocat`: for DSH Desktop App, paste `deepseek_harness_plugin.desktop_ui_tgz_path` into **Plugins -> Add Plugin** (or run `install_desktop_command`); for WebUI/CLI, run `install_web_command` / `install_cli_command` and restart `dsh` once for full zero-token real-time session/event sync!\n\
                - **OpenCode**: **Do NOT rely on manual MCP calls.** Copy `opencode_plugin.source_file` to `~/.config/opencode/plugins/kurocat.js` and restart OpenCode for zero-token real-time tool/session/permission sync.\n\
                - **Cursor**: merge `cursor_hooks_json` (`version: 1` + flat `hooks`) into `~/.cursor/hooks.json` (do NOT use nested Claude Code syntax)\n\
                - **Windsurf**: merge `windsurf_hooks_json.hooks` (native snake_case events) into `~/.codeium/windsurf/hooks.json`\n\
-               - **OpenAI Codex CLI**: `~/.codex/config.toml` (merge `codex_config_toml`, remove legacy KuroCat notify forwarding, preserve other notifications) + `~/.codex/hooks.json` (replace legacy KuroCat command hooks with `codex_hooks_json.hooks`)\n\
+               - **OpenAI Codex CLI**: `~/.codex/config.toml` (merge `codex_config_toml`, remove legacy BetaCat notify forwarding, preserve other notifications) + `~/.codex/hooks.json` (replace legacy BetaCat command hooks with `codex_hooks_json.hooks`)\n\
                - **Claude Code**: `~/.claude/settings.json` (`claude_code_hooks.hooks` + `mcpServers.kurocat`)\n\
                - **Antigravity**: `~/.gemini/config/mcp_config.json` + `~/.gemini/config/hooks.json` (merge `antigravity_hooks_json[\"kurocat-companion\"]`)\n\
                - **Gemini CLI**: merge `gemini_cli_hooks.hooks` (`BeforeAgent`/`BeforeTool`/`AfterTool`/`AfterAgent`, timeout in ms) into `~/.gemini/settings.json`\n\
                - **GitHub Copilot / VS Code Agent**: write `copilot_hooks_json` (`version: 1` + flat `hooks`) to `~/.copilot/hooks/kurocat.json` (or `.github/hooks/kurocat.json`)\n\
                - **WorkBuddy / CodeBuddy**: `~/.codebuddy/settings.json` (`workbuddy_hooks.hooks` + `mcpServers.kurocat`)\n\
                - **Qwen Code**: `~/.qwen/settings.json` (`qwen_code_hooks.hooks` + `mcpServers.kurocat`)\n\
-            3. **Live verification**: POST UTF-8 JSON `{{\"status\":\"done\",\"source\":\"<your-name>\",\"text\":\"KuroCat AI Companion connected!\"}}` to `http://127.0.0.1:{}/hook`, then reply briefly with the result without suggesting extra features.\n\n\
+            3. **Live verification**: POST UTF-8 JSON `{{\"status\":\"done\",\"source\":\"<your-name>\",\"text\":\"BetaCat AI Companion connected!\"}}` to `http://127.0.0.1:{}/hook`, then reply briefly with the result without suggesting extra features.\n\n\
             ```json\n{}\n```",
             port, port, config_json
         )
@@ -1791,7 +1791,7 @@ fn get_agent_hooks_config(state: State<'_, AppState>) -> String {
 
 /// Must be `async fn` + `spawn_blocking` so window resizes/topmost updates/IPC emits never
 /// re-enter Windows WebView2 COM STA synchronously inside `WebMessageReceived` (which deadlocks
-/// the Win32 message loop and ghosts `KuroCat Menu (未响应)`).
+/// the Win32 message loop and ghosts `BetaCat Menu (未响应)`).
 /// Keep the expanded desktop handover stage alive across pure `cat_breed` switches
 /// between 3D cast cats so rapid consecutive clicks reuse the Win32 window without
 /// thrashing DXGI SwapChains or bypassing frontend click coalescing.
@@ -2545,7 +2545,7 @@ async fn open_context_menu_with_anchor(
                 "menu",
                 tauri::WebviewUrl::App("menu.html".into()),
             )
-            .title("KuroCat Menu")
+            .title("BetaCat Menu")
             .inner_size(lw, lh)
             .decorations(false)
             .resizable(false)
@@ -5332,7 +5332,7 @@ fn win_is_iconic(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
 }
 
 /// Returns true for Windows remote-desktop / VM console windows that should NEVER be covered by
-/// KuroCat when running fullscreen on the same monitor (#40).
+/// BetaCat when running fullscreen on the same monitor (#40).
 #[cfg(any(windows, test))]
 pub(crate) fn is_remote_desktop_window(class_name: &str, exe_name: &str) -> bool {
     if class_name.eq_ignore_ascii_case("TscShellContainerClass") {
@@ -5441,7 +5441,7 @@ pub(crate) fn is_true_fullscreen_rect(
 /// Returns true for dedicated Windows screenshot / pin-image utilities (Snipaste, PixPin,
 /// Windows Snipping Tool, ShareX, FastStone, Flameshot, etc.) whose visible `WS_EX_TOPMOST`
 /// overlays (capture canvas, magnifier, toolbar, or `F3` pinned images of ANY size) must NEVER
-/// be covered or fought by KuroCat's topmost guard.
+/// be covered or fought by BetaCat's topmost guard.
 #[cfg(any(windows, test))]
 pub(crate) fn is_dedicated_screenshot_exe(exe_name: &str) -> bool {
     let lower = exe_name.to_ascii_lowercase();
@@ -5463,7 +5463,7 @@ pub(crate) fn is_dedicated_screenshot_exe(exe_name: &str) -> bool {
 }
 
 /// Returns true when a visible, non-click-through window from another process is an active
-/// screenshot capture overlay or pinned reference image that KuroCat should smoothly yield below:
+/// screenshot capture overlay or pinned reference image that BetaCat should smoothly yield below:
 /// - Any visible `WS_EX_TOPMOST` window from a dedicated screenshot/pin utility (covers both `F1`
 ///   fullscreen capture overlays AND `F3` pinned images of any size, while ignoring non-topmost
 ///   settings dialogs).
@@ -5977,9 +5977,9 @@ impl WinZOrderGuardState {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum WinYieldAction {
     None,
-    /// An overlapping shell flyout or toast popup is already above KuroCat; suppress topmost fight.
+    /// An overlapping shell flyout or toast popup is already above BetaCat; suppress topmost fight.
     HoldBelow,
-    /// Place KuroCat directly beneath a topmost flyout/toast while staying above normal windows.
+    /// Place BetaCat directly beneath a topmost flyout/toast while staying above normal windows.
     PlaceBelowTopmost(isize),
     /// Temporarily drop HWND_TOPMOST behind a D3D exclusive fullscreen game, fullscreen Remote
     /// Desktop, fullscreen video/game (`yield_on_fullscreen`), or non-topmost shell flyout.
@@ -6105,10 +6105,10 @@ fn win_is_true_fullscreen_geometry(fg_hwnd: windows_sys::Win32::Foundation::HWND
 
 /// Fast O(1) foreground-only Windows yield check (zero `EnumWindows`):
 /// 1. True D3D/Vulkan exclusive fullscreen (`QUNS_RUNNING_D3D_FULL_SCREEN`) overlapping or on the
-///    same monitor as KuroCat -> always yields safely regardless of `yield_on_fullscreen`.
-/// 2. True fullscreen video/game overlapping KuroCat when `yield_on_fullscreen` is enabled.
+///    same monitor as BetaCat -> always yields safely regardless of `yield_on_fullscreen`.
+/// 2. True fullscreen video/game overlapping BetaCat when `yield_on_fullscreen` is enabled.
 /// 3. Fullscreen Remote Desktop (`mstsc.exe` / `TscShellContainerClass`, etc.) or non-topmost
-///    fullscreen dedicated screenshot utility overlapping KuroCat.
+///    fullscreen dedicated screenshot utility overlapping BetaCat.
 #[cfg(windows)]
 fn win_detect_fg_yield_action(
     our_hwnd: windows_sys::Win32::Foundation::HWND,
@@ -6208,10 +6208,10 @@ fn win_detect_fg_yield_action(
 
 /// Tier-2 single-pass `EnumWindows` scan covering (#40, #152):
 /// - whether `fg_hwnd` sits above `our_hwnd` in Z-order (eliminating a 2nd `EnumWindows`),
-/// - visible, uncloaked Windows 10/11 Shell flyouts overlapping KuroCat (Clock Calendar,
+/// - visible, uncloaked Windows 10/11 Shell flyouts overlapping BetaCat (Clock Calendar,
 ///   Notification Center, Quick Settings, Tray Overflow, Windows Toast Notifications),
 /// - small/medium `WS_EX_TOPMOST` + (`WS_EX_TOOLWINDOW` | `WS_EX_NOACTIVATE`) notification toast
-///   popups from other apps (e.g. Telegram, WeChat, QQ, Slack) overlapping KuroCat (excluding IME),
+///   popups from other apps (e.g. Telegram, WeChat, QQ, Slack) overlapping BetaCat (excluding IME),
 /// - gentle `HoldBelow` for heavy GPU/CAD foreground popups (e.g. AutoCAD Dynamic Input / palettes).
 #[cfg(windows)]
 fn win_scan_yield_windows(
@@ -6649,7 +6649,7 @@ where
 }
 
 /// Creates a per-session named Win32 Event (`Local\...`) with a permissive DACL so both
-/// standard-integrity and elevated (or cross-admin-credential UAC) KuroCat processes within
+/// standard-integrity and elevated (or cross-admin-credential UAC) BetaCat processes within
 /// the same interactive logon session can reliably signal each other.
 #[cfg(windows)]
 fn win_create_session_event(
@@ -6707,7 +6707,7 @@ fn win_signal_named_event(name: &str) -> bool {
 /// If `child_process` unexpectedly ended up inside our kill-on-close Job Object (e.g. when UAC
 /// is disabled and `ShellExecuteExW("runas")` spawns a direct child instead of going through
 /// `AppInfo`), clear `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` before exiting so the OS kernel does
-/// not terminate the newly restarted KuroCat instance when the old process exits.
+/// not terminate the newly restarted BetaCat instance when the old process exits.
 #[cfg(windows)]
 fn win_disarm_job_kill_if_child_in_job(
     child_process: windows_sys::Win32::Foundation::HANDLE,
@@ -6764,94 +6764,94 @@ fn win_admin_restart_alert_text(lang: &str, kind: &str, detail: Option<&str>) ->
         .unwrap_or_default();
     match (lang, kind) {
         ("zh-TW", "handoff_timeout") => (
-            "KuroCat 無法切換為管理員模式".to_string(),
+            "BetaCat 無法切換為管理員模式".to_string(),
             format!(
-                "新的管理員實例未能順利啟動，已保留目前執行中的 KuroCat。\n如需管理員權限，請先完全退出 KuroCat，再右鍵以管理員身分執行。{}",
+                "新的管理員實例未能順利啟動，已保留目前執行中的 BetaCat。\n如需管理員權限，請先完全退出 BetaCat，再右鍵以管理員身分執行。{}",
                 suffix
             ),
         ),
         ("zh-TW", "lock_busy") => (
-            "KuroCat 重新啟動交接逾時".to_string(),
+            "BetaCat 重新啟動交接逾時".to_string(),
             format!(
-                "舊的 KuroCat 實例仍佔用單實例鎖，新的實例無法接管並已取消啟動。\n請先完全退出原本的 KuroCat 後再試一次。{}",
+                "舊的 BetaCat 實例仍佔用單實例鎖，新的實例無法接管並已取消啟動。\n請先完全退出原本的 BetaCat 後再試一次。{}",
                 suffix
             ),
         ),
         ("zh-TW", "startup_error") => (
-            "KuroCat 啟動失敗".to_string(),
-            format!("KuroCat 初始化視窗或 WebView2 時發生錯誤。{}", suffix),
+            "BetaCat 啟動失敗".to_string(),
+            format!("BetaCat 初始化視窗或 WebView2 時發生錯誤。{}", suffix),
         ),
         ("ja-JP", "handoff_timeout") => (
-            "KuroCat 管理者モードへの切り替えに失敗".to_string(),
+            "BetaCat 管理者モードへの切り替えに失敗".to_string(),
             format!(
-                "管理者権限の新しいインスタンスが起動しなかったため、現在の KuroCat を維持しました。\n完全に終了してから右クリックで「管理者として実行」をお試しください。{}",
+                "管理者権限の新しいインスタンスが起動しなかったため、現在の BetaCat を維持しました。\n完全に終了してから右クリックで「管理者として実行」をお試しください。{}",
                 suffix
             ),
         ),
         ("ja-JP", "lock_busy") => (
-            "KuroCat 再起動の引き継ぎがタイムアウト".to_string(),
+            "BetaCat 再起動の引き継ぎがタイムアウト".to_string(),
             format!(
-                "以前の KuroCat がまだ終了していないため、新しいインスタンスを起動できませんでした。\n一度終了してから再度起動してください。{}",
+                "以前の BetaCat がまだ終了していないため、新しいインスタンスを起動できませんでした。\n一度終了してから再度起動してください。{}",
                 suffix
             ),
         ),
         ("ja-JP", "startup_error") => (
-            "KuroCat の起動に失敗".to_string(),
+            "BetaCat の起動に失敗".to_string(),
             format!("ウィンドウまたは WebView2 の初期化中にエラーが発生しました。{}", suffix),
         ),
         ("ko-KR", "handoff_timeout") => (
-            "KuroCat 관리자 모드 전환 실패".to_string(),
+            "BetaCat 관리자 모드 전환 실패".to_string(),
             format!(
-                "새 관리자 인스턴스가 정상적으로 시작되지 않아 현재 KuroCat을 계속 유지했습니다.\n완전히 종료한 뒤 마우스 오른쪽 버튼으로 '관리자 권한으로 실행'을 시도해 주세요.{}",
+                "새 관리자 인스턴스가 정상적으로 시작되지 않아 현재 BetaCat을 계속 유지했습니다.\n완전히 종료한 뒤 마우스 오른쪽 버튼으로 '관리자 권한으로 실행'을 시도해 주세요.{}",
                 suffix
             ),
         ),
         ("ko-KR", "lock_busy") => (
-            "KuroCat 재시작 인수 시간 초과".to_string(),
+            "BetaCat 재시작 인수 시간 초과".to_string(),
             format!(
-                "이전 KuroCat 인스턴스가 아직 종료되지 않아 새 인스턴스를 시작하지 못했습니다.\n기존 KuroCat을 완전히 종료한 뒤 다시 실행해 주세요.{}",
+                "이전 BetaCat 인스턴스가 아직 종료되지 않아 새 인스턴스를 시작하지 못했습니다.\n기존 BetaCat을 완전히 종료한 뒤 다시 실행해 주세요.{}",
                 suffix
             ),
         ),
         ("ko-KR", "startup_error") => (
-            "KuroCat 시작 실패".to_string(),
+            "BetaCat 시작 실패".to_string(),
             format!("창 또는 WebView2 초기화 중 오류가 발생했습니다.{}", suffix),
         ),
         ("en-US", "handoff_timeout") => (
-            "KuroCat Admin Restart Failed".to_string(),
+            "BetaCat Admin Restart Failed".to_string(),
             format!(
-                "The elevated KuroCat instance did not finish starting, so the current instance was kept running.\nTo run as administrator, fully quit KuroCat first and then choose \"Run as administrator\".{}",
+                "The elevated BetaCat instance did not finish starting, so the current instance was kept running.\nTo run as administrator, fully quit BetaCat first and then choose \"Run as administrator\".{}",
                 suffix
             ),
         ),
         ("en-US", "lock_busy") => (
-            "KuroCat Restart Handoff Timed Out".to_string(),
+            "BetaCat Restart Handoff Timed Out".to_string(),
             format!(
-                "The previous KuroCat instance is still holding the single-instance lock, so the new instance could not take over.\nPlease fully quit KuroCat and launch it again.{}",
+                "The previous BetaCat instance is still holding the single-instance lock, so the new instance could not take over.\nPlease fully quit BetaCat and launch it again.{}",
                 suffix
             ),
         ),
         ("en-US", "startup_error") => (
-            "KuroCat Failed to Start".to_string(),
-            format!("KuroCat failed to initialize its window or WebView2 runtime.{}", suffix),
+            "BetaCat Failed to Start".to_string(),
+            format!("BetaCat failed to initialize its window or WebView2 runtime.{}", suffix),
         ),
         (_, "handoff_timeout") => (
-            "KuroCat 管理员重启未完成".to_string(),
+            "BetaCat 管理员重启未完成".to_string(),
             format!(
-                "新的管理员实例未能顺利启动，已为你保留当前运行中的 KuroCat。\n如需管理员权限，请先完全退出 KuroCat，再右键选择「以管理员身份运行」。{}",
+                "新的管理员实例未能顺利启动，已为你保留当前运行中的 BetaCat。\n如需管理员权限，请先完全退出 BetaCat，再右键选择「以管理员身份运行」。{}",
                 suffix
             ),
         ),
         (_, "lock_busy") => (
-            "KuroCat 重启交接超时".to_string(),
+            "BetaCat 重启交接超时".to_string(),
             format!(
-                "旧的 KuroCat 实例尚未完全退出并释放单实例锁，新实例未能接管。\n请先完全退出旧实例后重新启动。{}",
+                "旧的 BetaCat 实例尚未完全退出并释放单实例锁，新实例未能接管。\n请先完全退出旧实例后重新启动。{}",
                 suffix
             ),
         ),
         _ => (
-            "KuroCat 启动失败".to_string(),
-            format!("KuroCat 初始化窗口或 WebView2 时发生错误。{}", suffix),
+            "BetaCat 启动失败".to_string(),
+            format!("BetaCat 初始化窗口或 WebView2 时发生错误。{}", suffix),
         ),
     }
 }
@@ -6914,7 +6914,7 @@ pub fn win_restart_as_admin(app: AppHandle) {
         };
 
         let nonce = WIN_HANDOFF_NONCE.fetch_add(1, Ordering::Relaxed);
-        let event_name = format!("Local\\KuroCat.AdminHandoff.{}.{}", current_pid, nonce);
+        let event_name = format!("Local\\BetaCat.AdminHandoff.{}.{}", current_pid, nonce);
         let handoff_ev = win_create_session_event(&event_name, true);
 
         let verb = to_wide(std::ffi::OsStr::new("runas"));
@@ -8416,7 +8416,7 @@ fn start_hit_test_loop(
             // Under ActivationPolicy::Accessory + set_focusable(false), WKWebView may swallow or
             // delay the first left-mouse press when another app is active. Detect drags (>= 4pt)
             // and quick taps (< 6pt, <= 320ms) directly via CoreGraphics after confirming the press
-            // landed on KuroCat's own window (`point_belongs_to_pet`), matching Windows parity.
+            // landed on BetaCat's own window (`point_belongs_to_pet`), matching Windows parity.
             #[cfg(target_os = "macos")]
             if !mac_idle_skip_poll {
                 let lbtn = input_hook::macos_hook::is_left_mouse_down();
@@ -8773,7 +8773,7 @@ fn win_elevated_webview2_user_data_folder(
     exe_dir: &std::path::Path,
 ) -> std::path::PathBuf {
     local_app_data
-        .map(|base| base.join("com.kurocat.pet").join("EBWebView-Admin"))
+        .map(|base| base.join("com.betacat.pet").join("EBWebView-Admin"))
         .unwrap_or_else(|| exe_dir.join("WebView2Data-Admin"))
 }
 
@@ -8803,7 +8803,7 @@ fn win_configure_local_webview2_runtime() {
     {
         let udf = std::env::var_os("LOCALAPPDATA")
             .map(std::path::PathBuf::from)
-            .map(|base| base.join("KuroCat").join("EBWebView-Win7"))
+            .map(|base| base.join("BetaCat").join("EBWebView-Win7"))
             .unwrap_or_else(|| dir.join("WebView2Data"));
         let _ = std::fs::create_dir_all(&udf);
         std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &udf);
@@ -8861,7 +8861,7 @@ const WIN_JOB_LIMIT_FLAGS: u32 = {
 };
 
 /// WebView2 spawns its `msedgewebview2.exe` browser/GPU/renderer helpers as ordinary
-/// child processes. When KuroCat dies hard (crash or Task Manager "End task"), nothing
+/// child processes. When BetaCat dies hard (crash or Task Manager "End task"), nothing
 /// gets to run our exit code and the whole helper tree can survive as orphans.
 ///
 /// Assigning ourselves to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object before Tauri
@@ -8910,9 +8910,9 @@ static WINDOWS_SINGLE_INSTANCE_MUTEX: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(windows)]
-const WIN_SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\KuroCat.SingleInstance.Mutex";
+const WIN_SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\BetaCat.SingleInstance.Mutex";
 #[cfg(windows)]
-const WIN_SINGLE_INSTANCE_WAKE_EVENT: &str = "Local\\KuroCat.ShowExisting.Event";
+const WIN_SINGLE_INSTANCE_WAKE_EVENT: &str = "Local\\BetaCat.ShowExisting.Event";
 
 #[cfg(windows)]
 fn win_try_acquire_named_mutex(name: &str) -> Result<usize, bool> {
@@ -9457,7 +9457,6 @@ pub fn run() {
     }
 
     let is_first_run = !config::config_path().exists();
-    updater::init_first_run_flag(is_first_run);
     let mut initial_settings = load_settings();
     if is_first_run && initial_settings.autostart {
         // Fresh install: enable standard (non-admin, zero-UAC) OS autostart by default and
@@ -10065,7 +10064,7 @@ pub fn run() {
                 win_show_message_box(&title, &body, true);
             }
             #[cfg(not(windows))]
-            panic!("error while running KuroCat: {}", err);
+            panic!("error while running BetaCat: {}", err);
         }
     }
 }
@@ -10085,7 +10084,7 @@ mod windows_zorder_tests {
     fn detects_and_recovers_topmost_zorder_without_stealing_focus() {
         let _guard = ZORDER_TEST_LOCK.lock().unwrap();
         let class_name: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        let title: Vec<u16> = "KuroCatZOrderTest\0".encode_utf16().collect();
+        let title: Vec<u16> = "BetaCatZOrderTest\0".encode_utf16().collect();
         unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
             let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
@@ -10215,7 +10214,7 @@ mod windows_zorder_tests {
         // Verify win_place_below_hwnd cleanly slips model beneath a topmost notification popup
         // while keeping model topmost (drop_topmost = false) AND demotes when drop_topmost = true.
         let class_name: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        let title: Vec<u16> = "KuroCatYieldTest\0".encode_utf16().collect();
+        let title: Vec<u16> = "BetaCatYieldTest\0".encode_utf16().collect();
         unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
             let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
@@ -10929,7 +10928,7 @@ mod side_menu_layout_tests {
     fn d3d_exclusive_fullscreen_always_yields_when_overlapping_without_blocking_borderless_games() {
         use super::{classify_fg_yield_decision, WinFgYieldDecision};
 
-        // True D3D/Vulkan exclusive fullscreen overlapping KuroCat MUST yield even when yield_on_fullscreen=false
+        // True D3D/Vulkan exclusive fullscreen overlapping BetaCat MUST yield even when yield_on_fullscreen=false
         assert_eq!(
             classify_fg_yield_decision(true, true, true, true, false, false, false),
             WinFgYieldDecision::DemoteD3dExclusive
@@ -10939,7 +10938,7 @@ mod side_menu_layout_tests {
             classify_fg_yield_decision(true, true, false, true, false, false, false),
             WinFgYieldDecision::DemoteD3dExclusive
         );
-        // Dual-monitor: D3D exclusive game on Monitor 1, KuroCat on Monitor 2 -> stay visible on Monitor 2
+        // Dual-monitor: D3D exclusive game on Monitor 1, BetaCat on Monitor 2 -> stay visible on Monitor 2
         assert_eq!(
             classify_fg_yield_decision(true, false, false, true, false, false, false),
             WinFgYieldDecision::None
@@ -10970,7 +10969,7 @@ mod side_menu_layout_tests {
     fn zorder_guard_deduplicates_demote_and_avoids_d3d_swapchain_churn() {
         use std::time::Duration;
 
-        // First entry into D3D exclusive while KuroCat is topmost -> demote ONCE
+        // First entry into D3D exclusive while BetaCat is topmost -> demote ONCE
         assert!(super::should_issue_demote(
             false,
             0,
@@ -11099,7 +11098,7 @@ mod side_menu_layout_tests {
             Duration::from_millis(750),
             Duration::from_millis(750),
         ));
-        // Even if the game briefly let KuroCat stay on top for 40s, heavy_gpu_active keeps the
+        // Even if the game briefly let BetaCat stay on top for 40s, heavy_gpu_active keeps the
         // per-HWND counter intact so periodic game self-promotion cannot ping-pong forever
         g.on_enum_clean_topmost(true, Duration::from_secs(40));
         assert_eq!(g.reassert_attempts, 1);
@@ -11366,7 +11365,7 @@ mod side_menu_layout_tests {
     fn single_instance_mutex_blocks_duplicate_until_released() {
         use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 
-        let name = format!("Local\\KuroCat.UnitTest.Mutex.{}", std::process::id());
+        let name = format!("Local\\BetaCat.UnitTest.Mutex.{}", std::process::id());
         let first = super::win_try_acquire_named_mutex(&name)
             .expect("first acquire of fresh named mutex must succeed");
         assert_eq!(
@@ -11391,18 +11390,18 @@ mod side_menu_layout_tests {
             "--wait-pid",
             "4242",
             "--handoff-event",
-            "Local\\KuroCat.AdminHandoff.4242.1",
+            "Local\\BetaCat.AdminHandoff.4242.1",
             "--cleanup-old-exe",
-            "C:\\Users\\test\\KuroCat.exe.old",
+            "C:\\Users\\test\\BetaCat.exe.old",
         ]);
         assert_eq!(parsed.wait_pid, Some(4242));
         assert_eq!(
             parsed.handoff_event.as_deref(),
-            Some("Local\\KuroCat.AdminHandoff.4242.1")
+            Some("Local\\BetaCat.AdminHandoff.4242.1")
         );
         assert_eq!(
             parsed.cleanup_old_exe.as_deref(),
-            Some("C:\\Users\\test\\KuroCat.exe.old")
+            Some("C:\\Users\\test\\BetaCat.exe.old")
         );
     }
 
@@ -11415,7 +11414,7 @@ mod side_menu_layout_tests {
         const WAIT_OBJECT_0: u32 = 0;
         const WAIT_TIMEOUT: u32 = 258;
 
-        let name = format!("Local\\KuroCat.UnitTest.Handoff.{}", std::process::id());
+        let name = format!("Local\\BetaCat.UnitTest.Handoff.{}", std::process::id());
         let ev = super::win_create_session_event(&name, true);
         assert!(!ev.is_null(), "session event creation must succeed");
         unsafe {
@@ -11435,16 +11434,16 @@ mod side_menu_layout_tests {
     #[test]
     fn elevated_webview2_user_data_folder_isolates_from_standard_profile() {
         let local = std::path::Path::new(r"C:\Users\alice\AppData\Local");
-        let exe_dir = std::path::Path::new(r"C:\Users\alice\AppData\Local\KuroCat");
+        let exe_dir = std::path::Path::new(r"C:\Users\alice\AppData\Local\BetaCat");
         let isolated = super::win_elevated_webview2_user_data_folder(Some(local), exe_dir);
         assert_eq!(
             isolated,
-            std::path::PathBuf::from(r"C:\Users\alice\AppData\Local\com.kurocat.pet\EBWebView-Admin")
+            std::path::PathBuf::from(r"C:\Users\alice\AppData\Local\com.betacat.pet\EBWebView-Admin")
         );
         let fallback = super::win_elevated_webview2_user_data_folder(None, exe_dir);
         assert_eq!(
             fallback,
-            std::path::PathBuf::from(r"C:\Users\alice\AppData\Local\KuroCat\WebView2Data-Admin")
+            std::path::PathBuf::from(r"C:\Users\alice\AppData\Local\BetaCat\WebView2Data-Admin")
         );
     }
 

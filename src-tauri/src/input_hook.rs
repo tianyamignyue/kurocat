@@ -104,7 +104,7 @@ static WIN_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static WIN_DISPLAY_SLEEPING: AtomicBool = AtomicBool::new(false);
 
 /// Tracks independent Windows display/session sleep signals (lock screen, monitor power off,
-/// and system suspend) so KuroCat freezes 2D/3D WebGL rendering to 0 FPS and trims WebView2
+/// and system suspend) so BetaCat freezes 2D/3D WebGL rendering to 0 FPS and trims WebView2
 /// working set whenever the screen is off or locked, and wakes cleanly on unlock/resume.
 #[cfg(any(windows, test))]
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
@@ -203,7 +203,7 @@ static LINUX_DISPLAY_SLEEPING: AtomicBool = AtomicBool::new(false);
 
 /// Tracks independent Linux display/session sleep signals (`org.freedesktop.ScreenSaver`,
 /// `org.gnome.ScreenSaver`, `systemd-logind` `Lock`/`Unlock`/`LockedHint`, and `PrepareForSleep`)
-/// so KuroCat freezes 2D/3D WebGL rendering to 0 FPS, pauses hit-test polling, and trims
+/// so BetaCat freezes 2D/3D WebGL rendering to 0 FPS, pauses hit-test polling, and trims
 /// WebKitGTK/glibc caches while locked or suspended, then wakes cleanly on unlock/resume.
 #[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
@@ -440,9 +440,9 @@ pub fn last_windows_kb_hook_tick() -> u32 {
     LAST_KB_HOOK_TICK.load(Ordering::Relaxed)
 }
 
-/// Requests an atomic `WH_KEYBOARD_LL` re-registration on Windows so KuroCat moves back to the
+/// Requests an atomic `WH_KEYBOARD_LL` re-registration on Windows so BetaCat moves back to the
 /// head of the LIFO low-level keyboard hook chain when a heavy CAD app (e.g. AutoCAD 2020 + ARX
-/// plugins started *after* KuroCat) installs a swallowing hook ahead of ours (#185).
+/// plugins started *after* BetaCat) installs a swallowing hook ahead of ours (#185).
 #[cfg(windows)]
 pub fn request_windows_kb_rehook() {
     if HOOKS_PAUSED.load(Ordering::SeqCst) {
@@ -908,7 +908,7 @@ impl KeyDeduplicator {
 }
 
 /// Maps USB HID Usage ID (Usage Page 0x07: Keyboard/Keypad) to Windows VK codes
-/// used by the KuroCat frontend keyboard layout.
+/// used by the BetaCat frontend keyboard layout.
 #[allow(dead_code)]
 pub fn hid_usage_to_vk(usage: u32) -> Option<u32> {
     let vk = match usage {
@@ -974,7 +974,7 @@ pub fn hid_usage_to_vk(usage: u32) -> Option<u32> {
 }
 
 /// Maps Linux evdev keycodes (`<linux/input-event-codes.h>`, also X11 evdev keycode - 8)
-/// to Windows VK codes used by the KuroCat frontend keyboard layout.
+/// to Windows VK codes used by the BetaCat frontend keyboard layout.
 #[allow(dead_code)]
 pub fn linux_evdev_to_vk(code: u16) -> Option<u32> {
     let vk = match code {
@@ -2971,7 +2971,7 @@ fn run_windows_raw_mouse_and_lifecycle_loop() {
         let raw_api = win_raw_input::load_user32_raw_input_api();
         win_raw_input::set_thread_api(raw_api);
 
-        let raw_class_name: Vec<u16> = "KuroCatRawInputMsgWin\0".encode_utf16().collect();
+        let raw_class_name: Vec<u16> = "BetaCatRawInputMsgWin\0".encode_utf16().collect();
         let mut raw_class_registered = false;
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -3341,7 +3341,7 @@ pub(crate) fn classify_hid_manager_open_result(ret: i32) -> HidManagerOpenDispos
 }
 
 /// Capped exponential backoff (seconds) after consecutive macOS `IOHIDManagerOpen` failures or
-/// immediate run-loop exits so KuroCat never hammers `IOServiceOpen` every 2s (#212).
+/// immediate run-loop exits so BetaCat never hammers `IOServiceOpen` every 2s (#212).
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn hid_open_retry_backoff_secs(consecutive_failures: u32) -> u64 {
     match consecutive_failures {
@@ -3923,11 +3923,11 @@ pub mod macos_hook {
                 "未锁定（正常）".to_string()
             };
             let tip = if !st.accessibility || !st.input_monitoring {
-                "若系统设置里开关亮着但这里显示「未生效」，说明更新版本后系统权限缓存过期：请直接点击托盘「重置旧权限并重新授权」，或在系统设置中先点「-」删除旧 KuroCat 再点「+」重新添加，然后完全退出并重开 KuroCat。"
+                "若系统设置里开关亮着但这里显示「未生效」，说明更新版本后系统权限缓存过期：请直接点击托盘「重置旧权限并重新授权」，或在系统设置中先点「-」删除旧 BetaCat 再点「+」重新添加，然后完全退出并重开 BetaCat。"
             } else if st.secure_input_enabled {
                 "检测到系统当前处于「安全键盘输入」锁定状态，macOS 会临时拦截所有全局键盘监听（常见于终端菜单开启了「安全键盘输入」、密码管理器或网银控件）。关闭对应应用或取消勾选后即可立即恢复。"
             } else if st.key_events_received == 0 {
-                "权限均已生效！请先随便敲几下键盘测试；若刚刚才打开权限或使用外置蓝牙键盘/Karabiner 仍无响应，请先完全退出 KuroCat（托盘「退出」）再重新打开，以刷新 macOS 15/26 进程级输入监控令牌。"
+                "权限均已生效！请先随便敲几下键盘测试；若刚刚才打开权限或使用外置蓝牙键盘/Karabiner 仍无响应，请先完全退出 BetaCat（托盘「退出」）再重新打开，以刷新 macOS 15/26 进程级输入监控令牌。"
             } else {
                 "键盘监听工作正常！"
             };
@@ -3948,7 +3948,7 @@ pub mod macos_hook {
                 .replace('"', "\\\"")
                 .replace('\n', "\\n");
             let script = format!(
-                "display dialog \"{}\" with title \"KuroCat 键盘监听诊断\" buttons {{\"确定\"}} default button \"确定\"",
+                "display dialog \"{}\" with title \"BetaCat 键盘监听诊断\" buttons {{\"确定\"}} default button \"确定\"",
                 escaped
             );
             let _ = std::process::Command::new("osascript")
@@ -3976,7 +3976,7 @@ pub mod macos_hook {
         })
     }
 
-    const MACOS_BUNDLE_ID: &str = "com.kurocat.pet";
+    const MACOS_BUNDLE_ID: &str = "com.betacat.pet";
 
     fn current_macos_app_bundle() -> Option<std::path::PathBuf> {
         let exe = std::env::current_exe().ok()?;
@@ -5099,7 +5099,7 @@ impl EvdevTouchpadState {
 /// Reconciles an X11/XWayland `XQueryPointer` sample `(x11_x, x11_y)` with the live cursor
 /// position when Wayland `evdev` is active (#178).
 ///
-/// Under Wayland + XWayland, `XQueryPointer` still succeeds after the pointer leaves KuroCat's
+/// Under Wayland + XWayland, `XQueryPointer` still succeeds after the pointer leaves BetaCat's
 /// XWayland surface, returning a **frozen** exit coordinate. Writing that frozen coordinate back
 /// into `LAST_CURSOR_X / Y` every 25ms would snap `evdev`'s integrated cursor back to the window
 /// edge. When `evdev_active` is `true`, we ONLY re-anchor to `cur_x11` when `cur_x11` actually
@@ -7034,8 +7034,8 @@ pub mod linux_hook {
             }
             WAYLAND_NEEDS_INPUT_GROUP.store(true, Ordering::Relaxed);
             eprintln!(
-                "[KuroCat] Wayland session detected without read access to /dev/input/event*; \
-                 XWayland XRecord only sees events over X11/KuroCat windows. \
+                "[BetaCat] Wayland session detected without read access to /dev/input/event*; \
+                 XWayland XRecord only sees events over X11/BetaCat windows. \
                  Run `sudo usermod -aG input \"$USER\"` and log out/in for system-wide tracking."
             );
         }
@@ -7370,25 +7370,25 @@ mod tests {
 
     #[test]
     fn parses_macos_signing_identities_across_adhoc_self_signed_and_dev_id() {
-        let universal_adhoc = "Executable=/Applications/KuroCat.app/Contents/MacOS/KuroCat\n\
+        let universal_adhoc = "Executable=/Applications/BetaCat.app/Contents/MacOS/BetaCat\n\
             designated => cdhash H\"c5869ec4f5a71deee3cb204dc12605e18d490ce6\" or cdhash H\"263fe7dab4d157a259f8eded6c69135e7c1658ac\"";
         assert_eq!(
             parse_macos_signing_identity(universal_adhoc).as_deref(),
             Some("cdhash:263fe7dab4d157a259f8eded6c69135e7c1658ac|c5869ec4f5a71deee3cb204dc12605e18d490ce6")
         );
 
-        let self_signed = "Executable=/Applications/KuroCat.app/Contents/MacOS/KuroCat\n\
-            designated => identifier \"com.kurocat.pet\" and certificate leaf = H\"fca9bb6eaaea21c57d42d91e14540d7f576682a3\"";
+        let self_signed = "Executable=/Applications/BetaCat.app/Contents/MacOS/BetaCat\n\
+            designated => identifier \"com.betacat.pet\" and certificate leaf = H\"fca9bb6eaaea21c57d42d91e14540d7f576682a3\"";
         assert_eq!(
             parse_macos_signing_identity(self_signed).as_deref(),
             Some("cert:fca9bb6eaaea21c57d42d91e14540d7f576682a3")
         );
 
-        let dev_id = "Executable=/Applications/KuroCat.app/Contents/MacOS/KuroCat\n\
-            designated => identifier \"com.kurocat.pet\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"";
+        let dev_id = "Executable=/Applications/BetaCat.app/Contents/MacOS/BetaCat\n\
+            designated => identifier \"com.betacat.pet\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"";
         assert_eq!(
             parse_macos_signing_identity(dev_id).as_deref(),
-            Some("dr:identifier \"com.kurocat.pet\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"")
+            Some("dr:identifier \"com.betacat.pet\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"")
         );
 
         assert_eq!(parse_macos_signing_identity("code object is not signed at all"), None);

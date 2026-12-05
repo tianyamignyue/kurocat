@@ -1,6 +1,6 @@
 #![recursion_limit = "256"]
 
-//! KuroCat for KylinOS V10 SP1 / Ubuntu 20.04 (glibc 2.31 + GTK3 + WebKitGTK-4.0).
+//! BetaCat for KylinOS V10 SP1 / Ubuntu 20.04 (glibc 2.31 + GTK3 + WebKitGTK-4.0).
 
 #[allow(dead_code)]
 #[path = "../../src-tauri/src/bubble_headroom.rs"]
@@ -391,12 +391,12 @@ fn main() {
     if args.iter().any(|a| a == "--version" || a == "-V") {
         #[cfg(target_arch = "loongarch64")]
         println!(
-            "KuroCat {} (uos20/kylin-v10 loongarch64 abi1.0 gtk3+webkit2gtk-4.0)",
+            "BetaCat {} (uos20/kylin-v10 loongarch64 abi1.0 gtk3+webkit2gtk-4.0)",
             updater::CURRENT_VERSION
         );
         #[cfg(not(target_arch = "loongarch64"))]
         println!(
-            "KuroCat {} (kylin-v10 gtk3+webkit2gtk-4.0)",
+            "BetaCat {} (kylin-v10 gtk3+webkit2gtk-4.0)",
             updater::CURRENT_VERSION
         );
         return;
@@ -426,7 +426,7 @@ fn main() {
     configure_kylin_display_env();
 
     if !acquire_single_instance_lock() {
-        eprintln!("[kurocat-kylin] another KuroCat instance is already running (sent wake signal).");
+        eprintln!("[kurocat-kylin] another BetaCat instance is already running (sent wake signal).");
         return;
     }
 

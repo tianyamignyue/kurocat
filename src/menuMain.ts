@@ -1,3 +1,4 @@
+import { version as packageVersion } from '../package.json';
 import './style.css';
 import { isRenderMode, parseRenderMode, type RenderMode } from './renderMode';
 import { syncDeskOptions } from './deskOptions';
@@ -258,7 +259,7 @@ let resolvedBackendLocale: string | null = null;
 let sliderDragging = false;
 let opacitySliderDragging = false;
 let volumeSliderDragging = false;
-let currentAppVersion = '5.1.7';
+let currentAppVersion = packageVersion.replace('+', '_r');
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
@@ -494,7 +495,7 @@ function formatHeaderCatName(cat: CatSkinConfig): string {
     cat.emoji && displayName.startsWith(cat.emoji)
       ? displayName.slice(cat.emoji.length).trimStart()
       : displayName;
-  return `${emoji} KuroCat · ${bareName}`;
+  return `${emoji} BetaCat · ${bareName}`;
 }
 
 function switchTab(nextTab: MenuTabId): void {
@@ -1642,7 +1643,7 @@ async function triggerManualUpdateCheck(): Promise<void> {
       renderFooterUpdateState(`⬆ ${t('menu.update_ready', { ver: info.latestVersion })}`, true);
     } else {
       cachedUpdateInfo = info;
-      renderFooterUpdateState(`✓ v${info.currentVersion}`, false);
+      renderFooterUpdateState(`✓ V${info.currentVersion}`, false);
       setTimeout(() => {
         renderFooterUpdateState();
       }, 2200);

@@ -1,5 +1,5 @@
 //! Native Kylin V10 / Linux system tray menu (AppIndicator3 -> Ayatana -> GtkStatusIcon)
-//! powered by KuroCat's shared 9-locale i18n catalog.
+//! powered by BetaCat's shared 9-locale i18n catalog.
 
 use crate::cats::{all_cats, CatSkinConfig};
 use crate::config::{save_settings, set_windows_autostart, AppSettings};
@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 fn tray_tooltip(lang: &str, paused: bool) -> String {
     if paused {
-        format!("KuroCat ({})", t(lang, "tray.pause_guard"))
+        format!("BetaCat ({})", t(lang, "tray.pause_guard"))
     } else {
         t(lang, "tray.tooltip")
     }

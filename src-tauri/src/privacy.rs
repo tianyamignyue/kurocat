@@ -423,7 +423,7 @@ mod win_impl {
 
     /// Optional low-overhead diagnostic logger enabled ONLY when `--privacy-debug` or
     /// `KUROCAT_PRIVACY_DEBUG` is passed (#80). Writes sanitized metadata (never keystrokes!)
-    /// to `%APPDATA%\kuro-cat-pet\privacy.log`, auto-rotating at 256 KiB.
+    /// to `%APPDATA%\betacat\privacy.log`, auto-rotating at 256 KiB.
     fn write_privacy_debug_line(line: &str) {
         use std::io::Write;
         let path = crate::config::app_data_dir().join("privacy.log");
@@ -2494,6 +2494,7 @@ pub(crate) fn is_linux_password_prompt_window(wm_class: &str, wm_name: &str) -> 
         "discord",
         "telegram",
         "slack",
+        "betacat",
         "kurocat",
     ];
     if NEVER_TITLE_CLASSES.iter().any(|b| cls.contains(b)) {

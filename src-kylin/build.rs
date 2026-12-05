@@ -83,6 +83,8 @@ fn generate_embedded_assets(manifest_dir: &Path, out_dir: &Path) {
 }
 
 fn main() {
+    let release_version = env!("CARGO_PKG_VERSION").replace('+', "_r");
+    println!("cargo:rustc-env=BETACAT_RELEASE_VERSION={release_version}");
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
