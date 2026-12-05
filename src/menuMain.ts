@@ -1619,7 +1619,7 @@ async function triggerManualUpdateCheck(): Promise<void> {
       renderFooterUpdateState(t('menu.checking_short'), true);
       closeMenu();
       try {
-        await invoke('install_update', { info: cachedUpdateInfo });
+        await invoke('install_update', { version: cachedUpdateInfo.latestVersion });
       } catch {
         updateBusy = false;
         renderFooterUpdateState();
@@ -1627,7 +1627,7 @@ async function triggerManualUpdateCheck(): Promise<void> {
       return;
     }
     if (cachedUpdateInfo.releaseUrl) {
-      void invoke('open_release_page', { url: cachedUpdateInfo.releaseUrl });
+      void invoke('open_release_page');
       closeMenu();
       return;
     }

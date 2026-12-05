@@ -2797,7 +2797,7 @@ async function triggerInstallUpdate(): Promise<void> {
   showUpdateToast(`⏳ 正在下载 V${latestUpdateInfo.latestVersion}...`, { busy: true });
   setUpdateHint('下载中...', 'ready');
   try {
-    await invoke('install_update', { info: latestUpdateInfo });
+    await invoke('install_update', { version: latestUpdateInfo.latestVersion });
   } catch (err) {
     updateBusy = false;
     const msg = typeof err === 'string' ? err : String(err);
@@ -2905,8 +2905,7 @@ async function bootstrap(): Promise<void> {
 
   btnToastOpenEl.addEventListener('click', (e) => {
     e.stopPropagation();
-    const url = latestUpdateInfo?.releaseUrl || 'https://github.com/tianyamignyue/kurocat/releases/latest';
-    void invoke('open_release_page', { url });
+    void invoke('open_release_page');
   });
 
   btnToastCloseEl.addEventListener('click', (e) => {

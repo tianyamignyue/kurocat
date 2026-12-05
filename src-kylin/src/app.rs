@@ -3017,20 +3017,12 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
             Ok(info) => IpcReply::Json(serde_json::to_string(&info).unwrap_or_else(|_| "{}".into())),
             Err(e) => IpcReply::Error(e),
         },
-        "install_update" => {
-            let raw = args.get("info").cloned().unwrap_or(Value::Null);
-            match serde_json::from_value::<updater::UpdateInfo>(raw) {
-                Ok(info) => match updater::perform_update_install(app, info) {
-                    Ok(()) => json_ok(Value::Null),
-                    Err(e) => IpcReply::Error(e),
-                },
-                Err(e) => IpcReply::Error(format!("Invalid UpdateInfo: {}", e)),
-            }
-        }
+        "install_update" => match updater::perform_update_install(app, args["version"].as_str().unwrap_or("")) {
+            Ok(()) => json_ok(Value::Null),
+            Err(e) => IpcReply::Error(e),
+        },
         "open_release_page" => {
-            if let Some(url) = args.get("url").and_then(|v| v.as_str()) {
-                updater::open_url_in_browser(url);
-            }
+            updater::open_release_page();
             json_ok(Value::Null)
         }
         "begin_handover_stage" => {

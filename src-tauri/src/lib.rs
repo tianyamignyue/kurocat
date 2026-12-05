@@ -4581,15 +4581,15 @@ async fn check_for_update() -> Result<updater::UpdateInfo, String> {
 }
 
 #[tauri::command]
-async fn install_update(app: AppHandle, info: updater::UpdateInfo) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || updater::perform_update_install(&app, info))
+async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || updater::perform_update_install(&app, &version))
         .await
         .map_err(|e| format!("安装更新任务异常: {}", e))?
 }
 
 #[tauri::command]
-fn open_release_page(url: String) {
-    updater::open_url_in_browser(&url);
+fn open_release_page() {
+    updater::open_release_page();
 }
 
 #[derive(serde::Serialize)]

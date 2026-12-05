@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 
-const REPO_API_LATEST: &str = "https://api.github.com/repos/tianyamignyue/kurocat/releases/latest";
-const REPO_RELEASES_PAGE: &str = "https://github.com/tianyamignyue/kurocat/releases/latest";
+const REPO_API_RELEASES: &str = "https://api.github.com/repos/tianyamignyue/kurocat/releases";
+const REPO_RELEASES_PAGE: &str = "https://github.com/tianyamignyue/kurocat/releases";
+const RELEASES_PER_PAGE: usize = 30;
 
 const BG_UPDATE_INITIAL_DELAY_SECS: u64 = 8;
 const BG_UPDATE_BASE_INTERVAL_SECS: u64 = 30 * 60;
@@ -59,7 +60,10 @@ pub struct UpdateProgressEvent {
 #[derive(Debug, Deserialize)]
 struct GhRelease {
     tag_name: String,
-    html_url: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     body: Option<String>,
     #[serde(default)]
     assets: Vec<GhAsset>,
@@ -73,19 +77,30 @@ struct GhAsset {
     digest: Option<String>,
 }
 
-fn version_parts(raw: &str) -> (u64, u64, u64, u64) {
-    let clean = raw.trim().trim_start_matches(['v', 'V']);
+fn version_parts(raw: &str) -> Option<(u64, u64, u64, u64)> {
+    let clean = raw.strip_prefix(['V', 'v']).unwrap_or(raw);
     let (base, revision) = clean.split_once("_r").unwrap_or((clean, "0"));
-    let main = base.split('-').next().unwrap_or(base);
-    let mut parts = main.split('.');
-    let major = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    (major, minor, patch, revision.parse().unwrap_or(0))
+    let number = |s: &str| {
+        if s.bytes().all(|b| b.is_ascii_digit()) { s.parse::<u64>().ok() } else { None }
+    };
+    let mut parts = base.split('.');
+    let key = (number(parts.next()?)?, number(parts.next()?)?, number(parts.next()?)?, number(revision)?);
+    parts.next().is_none().then_some(key)
 }
 
-pub fn is_newer_version(latest: &str, current: &str) -> bool {
-    version_parts(latest) > version_parts(current)
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    matches!((version_parts(latest), version_parts(current)), (Some(a), Some(b)) if a > b)
+}
+
+impl GhRelease {
+    fn betacat_version(&self) -> Option<(u64, u64, u64, u64)> {
+        let tag = self.tag_name.strip_prefix('V')?;
+        let (_, revision) = tag.split_once("_r")?;
+        if self.draft || self.prerelease || revision.len() < 2 {
+            return None;
+        }
+        version_parts(&self.tag_name)
+    }
 }
 
 fn extract_sha256(digest: &Option<String>) -> Option<String> {
@@ -667,9 +682,9 @@ fn fetch_json_from_url(url: &str, accept: Option<&str>, timeout_ms: i32) -> Resu
 }
 
 #[cfg(windows)]
-fn fetch_latest_release_json() -> Result<String, String> {
+fn fetch_release_page(url: &str) -> Result<String, String> {
     fetch_json_from_url(
-        REPO_API_LATEST,
+        url,
         Some("Accept: application/vnd.github+json\r\n"),
         20_000,
     )
@@ -726,38 +741,58 @@ fn fetch_json_from_url(
 }
 
 #[cfg(not(windows))]
-fn fetch_latest_release_json() -> Result<String, String> {
-    fetch_json_from_url(REPO_API_LATEST, "Accept: application/vnd.github+json", "10", "20")
+fn fetch_release_page(url: &str) -> Result<String, String> {
+    fetch_json_from_url(url, "Accept: application/vnd.github+json", "10", "20")
 }
 
-pub fn check_latest_update() -> Result<UpdateInfo, String> {
-    let raw_json = fetch_latest_release_json()?;
-    let rel: GhRelease = serde_json::from_str(&raw_json)
-        .map_err(|e| format!("解析最新版本信息失败: {}", e))?;
+fn latest_betacat_release(mut fetch: impl FnMut(&str) -> Result<String, String>) -> Result<Option<GhRelease>, String> {
+    let mut latest = None;
+    for page in 1.. {
+        let url = format!("{REPO_API_RELEASES}?per_page={RELEASES_PER_PAGE}&page={page}");
+        let releases: Vec<GhRelease> = serde_json::from_str(&fetch(&url)?)
+            .map_err(|e| format!("解析 GitHub 发布列表失败: {e}"))?;
+        let last_page = releases.len() < RELEASES_PER_PAGE;
+        for release in releases {
+            if let Some(version) = release.betacat_version() {
+                if latest.as_ref().is_none_or(|(best, _)| version > *best) {
+                    latest = Some((version, release));
+                }
+            }
+        }
+        if last_page { break; }
+    }
+    Ok(latest.map(|(_, release)| release))
+}
 
-    let latest_clean = rel
-        .tag_name
-        .trim()
-        .trim_start_matches(['v', 'V'])
-        .to_string();
-    let has_update = is_newer_version(&latest_clean, CURRENT_VERSION);
-    let install_kind = detect_install_kind();
-    let asset = select_asset(&rel.assets, install_kind);
-
-    let info = UpdateInfo {
+fn update_info(mut latest: Option<GhRelease>, install_kind: &str) -> UpdateInfo {
+    if let Some(rel) = &mut latest {
+        let prefix = format!("{REPO_RELEASES_PAGE}/download/{}/", rel.tag_name);
+        rel.assets.retain(|a| {
+            a.name.starts_with("BetaCat-")
+                && a.name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
+                && a.browser_download_url.strip_prefix(&prefix) == Some(a.name.as_str())
+        });
+    }
+    let rel = latest.as_ref();
+    let version = rel.and_then(|r| r.tag_name.strip_prefix('V')).unwrap_or(CURRENT_VERSION);
+    let asset = rel.and_then(|r| select_asset(&r.assets, install_kind));
+    UpdateInfo {
         current_version: CURRENT_VERSION.to_string(),
-        latest_version: latest_clean,
-        has_update,
-        release_url: rel
-            .html_url
+        latest_version: version.to_string(),
+        has_update: is_newer_version(version, CURRENT_VERSION),
+        release_url: rel.map(|r| format!("{REPO_RELEASES_PAGE}/tag/{}", r.tag_name))
             .unwrap_or_else(|| REPO_RELEASES_PAGE.to_string()),
         asset_name: asset.map(|a| a.name.clone()),
         download_url: asset.map(|a| a.browser_download_url.clone()),
         asset_sha256: asset.and_then(|a| extract_sha256(&a.digest)),
         asset_size: asset.and_then(|a| a.size),
         install_kind: install_kind.to_string(),
-        notes_summary: summarize_notes(rel.body.as_deref()),
-    };
+        notes_summary: summarize_notes(rel.and_then(|r| r.body.as_deref())),
+    }
+}
+
+pub fn check_latest_update() -> Result<UpdateInfo, String> {
+    let info = update_info(latest_betacat_release(fetch_release_page)?, detect_install_kind());
     store_cached_update_info(&info);
     Ok(info)
 }
@@ -1157,7 +1192,14 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
     Ok(())
 }
 
-pub fn perform_update_install(app: &AppHandle, info: UpdateInfo) -> Result<(), String> {
+pub fn open_release_page() {
+    let info = get_cached_update_info();
+    open_url_in_browser(info.as_ref().map_or(REPO_RELEASES_PAGE, |i| &i.release_url));
+}
+
+pub fn perform_update_install(app: &AppHandle, version: &str) -> Result<(), String> {
+    let info = get_cached_update_info().filter(|i| i.latest_version == version)
+        .ok_or_else(|| "版本信息已变化，请重新检查更新".to_string())?;
     if !info.has_update {
         emit_progress(
             app,
@@ -1288,6 +1330,53 @@ mod tests {
             Some("05c1be2c444f5303770f6d59e216bc0ed7b69321fc44368e4ec231405570f950")
         );
         assert_eq!(extract_sha256(&Some("sha256:short".to_string())), None);
+    }
+
+    #[test]
+    fn empty_release_list_has_no_update_or_download() {
+        let latest = latest_betacat_release(|_| Ok("[]".into())).unwrap();
+        let info = update_info(latest, "windows-nsis");
+        assert!(!info.has_update);
+        assert_eq!(info.latest_version, CURRENT_VERSION);
+        assert!(info.download_url.is_none());
+        assert_eq!(info.release_url, REPO_RELEASES_PAGE);
+    }
+
+    #[test]
+    fn selects_highest_published_betacat_revision_across_pages() {
+        use serde_json::json;
+        let mut first = vec![json!({"tag_name": "v99.9.9"}); RELEASES_PER_PAGE];
+        first[0] = json!({"tag_name": "V9.0.0_r09"});
+        first[1] = json!({"tag_name": "V9.0.0_r99", "draft": true});
+        first[2] = json!({"tag_name": "V9.0.0_r98", "prerelease": true});
+        first[3] = json!({"tag_name": "V90.2.3.x_r02"});
+        let latest = latest_betacat_release(|url| {
+            assert!(url.starts_with(REPO_API_RELEASES));
+            if url.ends_with("&page=1") { return Ok(json!(first).to_string()); }
+            assert!(url.ends_with("&page=2"));
+            Ok(json!([{"tag_name": "V9.0.0_r10"}]).to_string())
+        }).unwrap().unwrap();
+        assert_eq!(latest.tag_name, "V9.0.0_r10");
+    }
+
+    #[test]
+    fn release_page_and_download_stay_in_this_repository_and_tag() {
+        use serde_json::json;
+        let tag = "V9.0.0_r02";
+        let name = "BetaCat-V9.0.0_r02-x64-setup.exe";
+        let expected = format!("{REPO_RELEASES_PAGE}/download/{tag}/{name}");
+        let release = json!({
+            "tag_name": tag,
+            "html_url": "https://example.org/releases",
+            "assets": [
+                {"name": name, "browser_download_url": format!("https://example.org/download/{tag}/{name}")},
+                {"name": name, "browser_download_url": format!("{REPO_RELEASES_PAGE}/download/V9.0.0_r01/{name}")},
+                {"name": name, "browser_download_url": expected}
+            ]
+        });
+        let info = update_info(Some(serde_json::from_value(release).unwrap()), "windows-nsis");
+        assert_eq!(info.release_url, format!("{REPO_RELEASES_PAGE}/tag/{tag}"));
+        assert_eq!(info.download_url.as_deref(), Some(expected.as_str()));
     }
 
     #[test]
@@ -1485,6 +1574,9 @@ mod tests {
     fn live_check_latest_update_uses_native_http() {
         let info = check_latest_update().expect("native WinHTTP release check should succeed");
         assert!(!info.latest_version.is_empty());
-        assert!(info.download_url.is_some());
+        assert!(info.release_url.starts_with(REPO_RELEASES_PAGE));
+        if let Some(url) = info.download_url {
+            assert!(url.starts_with(&format!("{REPO_RELEASES_PAGE}/download/")));
+        }
     }
 }
