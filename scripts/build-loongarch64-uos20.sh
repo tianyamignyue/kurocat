@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile, ABI-verify, and package KuroCat for LoongArch64 old-world (ABI 1.0):
+# Cross-compile, ABI-verify, and package BetaCat for LoongArch64 old-world (ABI 1.0):
 #   - UnionTech OS (UOS) 20 on Loongson 3A5000 / 3A6000
 #   - KylinOS V10 SP1 (LoongArch64 edition)
 #   - Loongnix 20 (DaoXiangHu-stable)
@@ -13,14 +13,14 @@
 #
 # Usage:
 #   scripts/build-loongarch64-uos20.sh [release_tag]
-#   KUROCAT_LOONG_BIN=/path/to/KuroCat scripts/build-loongarch64-uos20.sh [release_tag]
+#   KUROCAT_LOONG_BIN=/path/to/BetaCat scripts/build-loongarch64-uos20.sh [release_tag]
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PKG_VER="$(node -p "require('./package.json').version" 2>/dev/null || grep -m1 '^version' src-kylin/Cargo.toml | cut -d'"' -f2)"
-TAG="${1:-v${PKG_VER}}"
+TAG="${1:-V${PKG_VER/+/_r}}"
 OUT_DIR="${KUROCAT_LOONG_OUT_DIR:-$ROOT_DIR}"
 
 # Pinned public Loongson / Loongnix ABI 1.0 toolchain downloads
@@ -153,7 +153,7 @@ cross_build_binary() {
 
   ensure_toolchains
 
-  echo "=== [1/4] Cross-compile KuroCat (src-kylin) for loongarch64-unknown-linux-gnu (ABI 1.0) ==="
+  echo "=== [1/4] Cross-compile BetaCat (src-kylin) for loongarch64-unknown-linux-gnu (ABI 1.0) ==="
   export PATH="$HOSTBIN_DIR:$RUST_DIR/bin:$GCC_DIR/bin:$PATH"
   unset RUSTUP_TOOLCHAIN || true
 
@@ -189,7 +189,7 @@ cross_build_binary() {
     --manifest-path "$ROOT_DIR/src-kylin/Cargo.toml" \
     --target loongarch64-unknown-linux-gnu
 
-  BIN_PATH="$ROOT_DIR/src-kylin/target/loongarch64-unknown-linux-gnu/release/KuroCat"
+  BIN_PATH="$ROOT_DIR/src-kylin/target/loongarch64-unknown-linux-gnu/release/BetaCat"
   "$GCC_DIR/bin/loongarch64-linux-gnu-strip" --strip-unneeded "$BIN_PATH"
 }
 
@@ -276,48 +276,48 @@ package_deb() {
     "$stage/usr/share/icons/hicolor/128x128/apps" \
     "$stage/usr/share/icons/hicolor/256x256/apps"
 
-  install -m 0755 "$bin" "$stage/usr/bin/KuroCat"
-  install -m 0644 "$ROOT_DIR/src-tauri/icons/32x32.png" "$stage/usr/share/icons/hicolor/32x32/apps/kurocat.png"
-  install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128.png" "$stage/usr/share/icons/hicolor/128x128/apps/kurocat.png"
-  install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128@2x.png" "$stage/usr/share/icons/hicolor/256x256/apps/kurocat.png"
+  install -m 0755 "$bin" "$stage/usr/bin/BetaCat"
+  install -m 0644 "$ROOT_DIR/src-tauri/icons/32x32.png" "$stage/usr/share/icons/hicolor/32x32/apps/betacat.png"
+  install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128.png" "$stage/usr/share/icons/hicolor/128x128/apps/betacat.png"
+  install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128@2x.png" "$stage/usr/share/icons/hicolor/256x256/apps/betacat.png"
 
-  cat > "$stage/usr/share/applications/KuroCat.desktop" <<'EOF'
+  cat > "$stage/usr/share/applications/BetaCat.desktop" <<'EOF'
 [Desktop Entry]
-Name=KuroCat
-Name[zh_CN]=KuroCat 小黑猫
+Name=BetaCat
+Name[zh_CN]=BetaCat 小黑猫
 Comment=Minimalist desktop cat typing & mouse companion (UOS 20 / KylinOS V10 LoongArch64)
 Comment[zh_CN]=极简轻量桌面打字伴侣猫（统信 UOS 20 / 银河麒麟 V10 龙芯版）
-Exec=/usr/bin/KuroCat
-Icon=kurocat
+Exec=/usr/bin/BetaCat
+Icon=betacat
 Terminal=false
 Type=Application
 Categories=Utility;Amusement;
 StartupNotify=false
 EOF
-  chmod 0644 "$stage/usr/share/applications/KuroCat.desktop"
+  chmod 0644 "$stage/usr/share/applications/BetaCat.desktop"
 
   local installed_kb
   installed_kb="$(du -sk "$stage/usr" | cut -f1)"
 
   cat > "$stage/DEBIAN/control" <<EOF
-Package: kuro-cat-pet
+Package: betacat
 Version: ${PKG_VER}
 Section: utility
 Priority: optional
 Architecture: loongarch64
 Installed-Size: ${installed_kb}
-Maintainer: Kevin Hao <kurocat@kurocat.org>
-Homepage: https://kurocat.org
+Maintainer: BetaCat maintainers <tianyamignyue@users.noreply.github.com>
+Homepage: https://github.com/tianyamignyue/kurocat
 Depends: libwebkit2gtk-4.0-37, libgtk-3-0
 Recommends: libappindicator3-1 | libayatana-appindicator3-1, libxtst6
-Description: KuroCat desktop cat typing & mouse companion (UOS 20 / KylinOS V10 LoongArch64)
+Description: BetaCat desktop cat typing & mouse companion (UOS 20 / KylinOS V10 LoongArch64)
  Native GTK3 + WebKitGTK-4.0 (old-world ABI 1.0, glibc 2.28) build tailored for
  Loongson 3A5000 / 3A6000 desktops running UnionTech OS (UOS) 20, KylinOS V10 SP1,
  and Loongnix 20.
 EOF
   chmod 0644 "$stage/DEBIAN/control"
 
-  local out_deb="$OUT_DIR/KuroCat-${TAG}-uos20-kylin-loongarch64.deb"
+  local out_deb="$OUT_DIR/BetaCat-${TAG}-uos20-kylin-loongarch64.deb"
   mkdir -p "$OUT_DIR"
   dpkg-deb --root-owner-group --build "$stage" "$out_deb"
   rm -rf "$stage"
@@ -332,12 +332,12 @@ package_portable_tarball() {
   echo "=== [4/4] Assemble portable green archive (.tar.gz) ==="
   local stage
   stage="$(mktemp -d)"
-  local bundle_name="KuroCat-${TAG}-uos20-kylin-loongarch64"
+  local bundle_name="BetaCat-${TAG}-uos20-kylin-loongarch64"
   local dst="$stage/$bundle_name"
   mkdir -p "$dst"
 
-  install -m 0755 "$bin" "$dst/KuroCat"
-  install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128.png" "$dst/kurocat.png"
+  install -m 0755 "$bin" "$dst/BetaCat"
+  install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128.png" "$dst/betacat.png"
 
   cat > "$dst/run.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -350,25 +350,24 @@ if [[ "${1:-}" == "--2d" ]]; then
 fi
 
 if ! ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4\.0\.so\.37'; then
-  echo "[KuroCat] 未检测到系统组件 libwebkit2gtk-4.0-37。" >&2
-  echo "[KuroCat] 若系统可联网或有内网软件源，请先执行：sudo apt install libwebkit2gtk-4.0-37" >&2
+  echo "[BetaCat] 未检测到系统组件 libwebkit2gtk-4.0-37。" >&2
+  echo "[BetaCat] 若系统可联网或有内网软件源，请先执行：sudo apt install libwebkit2gtk-4.0-37" >&2
 fi
 
-exec "$DIR/KuroCat" "$@"
+exec "$DIR/BetaCat" "$@"
 EOF
   chmod 0755 "$dst/run.sh"
 
   cat > "$dst/README-统信UOS20-龙芯使用说明.txt" <<EOF
-KuroCat ${TAG} — 统信 UOS 20 / 银河麒麟 V10 / Loongnix 20（龙芯 3A5000/3A6000 旧世界 ABI 1.0 版）
+BetaCat ${TAG} — 统信 UOS 20 / 银河麒麟 V10 / Loongnix 20（龙芯 3A5000/3A6000 旧世界 ABI 1.0 版）
 
-官网：https://kurocat.org
-开源仓库：https://github.com/qianyiai/KuroCat
+开源仓库：https://github.com/tianyamignyue/kurocat
 
 一、如何运行（任选一种）
 1. 安装包方式（推荐）：
-   - 下载对应的 .deb 文件，终端执行：sudo dpkg -i KuroCat-${TAG}-uos20-kylin-loongarch64.deb
+   - 下载对应的 .deb 文件，终端执行：sudo dpkg -i BetaCat-${TAG}-uos20-kylin-loongarch64.deb
    - 若提示缺少依赖：sudo apt --fix-broken install
-   - 安装后在「开始菜单」找到「KuroCat 小黑猫」，或终端执行 KuroCat
+   - 安装后在「开始菜单」找到「BetaCat 小黑猫」，或终端执行 BetaCat
 2. 绿色免安装方式（当前压缩包）：
    - 解压后终端进入本目录执行：./run.sh
    - 若 7A2000 集显 / 国产独显下 3D 卡顿或黑屏，可用纯 2D 轻量模式启动：./run.sh --2d
@@ -379,11 +378,11 @@ KuroCat ${TAG} — 统信 UOS 20 / 银河麒麟 V10 / Loongnix 20（龙芯 3A500
 2. 小猫窗口出现黑色矩形背景（不透明）：
    - 请在统信「控制中心 -> 个性化 -> 通用」中开启「窗口特效」。
 3. 卸载方法（仅 .deb 安装版）：
-   - sudo apt remove kuro-cat-pet
+   - sudo apt remove betacat
 EOF
   chmod 0644 "$dst/README-统信UOS20-龙芯使用说明.txt"
 
-  local out_tar="$OUT_DIR/KuroCat-${TAG}-uos20-kylin-loongarch64.tar.gz"
+  local out_tar="$OUT_DIR/BetaCat-${TAG}-uos20-kylin-loongarch64.tar.gz"
   tar -czf "$out_tar" -C "$stage" "$bundle_name"
   rm -rf "$stage"
 
