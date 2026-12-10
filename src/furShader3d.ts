@@ -1561,12 +1561,17 @@ export class FurShaderSystem {
     // Apparent V magnitude includes the lunar phase law and Earth-Moon distance.
     const moon = moonAltitude > 0 ? 10 ** (-0.4 * (Illumination(Body.Moon, instant).mag + 14.18))
       * atmosphericTransmission(moonAltitude) : 0;
-    const skyHorizontal = 0.002 + 400 * Math.exp(Math.min(0, sunAltitude) / 1.5)
-      + 16000 * Math.max(0, this.sunLight.position.y) ** 0.7
-      + 0.12 * moon * Math.max(0, this.moonLight.position.y);
+    const scatteredSun = 400 * Math.exp(Math.min(0, sunAltitude) / 1.5)
+      + 16000 * Math.max(0, this.sunLight.position.y) ** 0.7;
+    const skyHorizontal = 0.002 + scatteredSun + 0.12 * moon * Math.max(0, this.moonLight.position.y);
     const meterLux = skyHorizontal + sun * Math.max(0, this.sunLight.position.y)
       + moon * Math.max(0, this.moonLight.position.y);
-    this.targetEV = sky?.fixedEV ?? THREE.MathUtils.clamp(Math.log2(meterLux / 2.5), -5, 16);
+    // As direct sunlight builds, anchor exposure near EV 14 so automatic
+    // compensation preserves brightness differences between low sun and noon.
+    const daylightLux = sun + scatteredSun;
+    const daylightWeight = daylightLux / (daylightLux + 4000);
+    const adaptedLux = THREE.MathUtils.lerp(meterLux, 40960, daylightWeight);
+    this.targetEV = sky?.fixedEV ?? THREE.MathUtils.clamp(Math.log2(adaptedLux / 2.5), -5, 16);
     // A scrubbed or frozen preview must settle on the same reference exposure in one frame.
     if (!Number.isFinite(this.exposureEV) || sky) this.exposureEV = this.targetEV;
     this.sunLux = sources.sun ? sun : 0;
@@ -1577,7 +1582,9 @@ export class FurShaderSystem {
       const threshold = light.castShadow ? 0.005 : 0.01;
       light.castShadow = sources.selfShadow !== false && lux > 0 && lux >= strongest * threshold;
     }
-    this.skyLux = sources.environment ? skyHorizontal : 0;
+    // Keep a diffuse twilight floor and scale the bounce with the incident key.
+    // The preview can isolate this contribution by hiding the direct lights.
+    this.skyLux = sources.environment ? 0.20 * skyHorizontal + 0.28 * sun + 0.22 * moon : 0;
     this.sunLight.color.setRGB(1, 0.52 + 0.46 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30),
       0.26 + 0.68 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30));
     if (this.skyMap && this.mappedSun.distanceToSquared(this.sunLight.position) > 0.0003) {
