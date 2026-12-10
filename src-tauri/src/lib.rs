@@ -1270,6 +1270,7 @@ pub struct AppState {
     pub menu_open: Arc<AtomicBool>,
     pub menu_anchor_tray: Arc<AtomicBool>,
     tail_picker_bounds: Arc<Mutex<Option<TailPickerBounds>>>,
+    bulb_bounds: Arc<Mutex<Option<[f64; 4]>>>,
     pub menu_creating: Arc<AtomicBool>,
     pub live_creating: Arc<AtomicBool>,
     pub menu_close_gen: Arc<AtomicU64>,
@@ -3026,6 +3027,11 @@ fn set_menu_open(state: State<'_, AppState>, open: bool) {
 #[tauri::command]
 fn set_tail_picker_bounds(state: State<'_, AppState>, bounds: Option<TailPickerBounds>) {
     *state.tail_picker_bounds.lock().unwrap() = bounds;
+}
+
+#[tauri::command]
+fn set_bulb_bounds(state: State<'_, AppState>, bounds: Option<[f64; 4]>) {
+    *state.bulb_bounds.lock().unwrap() = bounds;
 }
 
 #[tauri::command]
@@ -7328,6 +7334,7 @@ fn start_hit_test_loop(
     paused_guard: Arc<AtomicBool>,
 ) {
     let tail_picker_bounds = app.state::<AppState>().tail_picker_bounds.clone();
+    let bulb_bounds = app.state::<AppState>().bulb_bounds.clone();
     let peek_edge_state = app.state::<AppState>().peek_edge.clone();
     let treat_active = app.state::<AppState>().treat_active.clone();
     let fishing_active = app.state::<AppState>().fishing_active.clone();
@@ -7761,6 +7768,9 @@ fn start_hit_test_loop(
                         right_offset_log,
                         is_2d_stage: is_2d_stage_l,
                         picker_rects,
+                        bulb_rect: bulb_bounds.lock().unwrap().map(|b| shift_rect(
+                            linux_webview::norm_box_to_logical_rect(b, stage_log_w, stage_log_h)
+                        )),
                     };
                     if last_linux_region_spec.as_ref() != Some(&spec) {
                         let shape = linux_webview::build_linux_input_region_shape(&spec);
@@ -8262,6 +8272,10 @@ fn start_hit_test_loop(
             #[cfg(not(target_os = "linux"))]
             let over_tail_picker =
                 inside && tail_picker_captures_cursor(picker_bounds, rx, ry, !is_win7_ulw);
+            #[cfg(not(target_os = "linux"))]
+            let over_bulb = inside && bulb_bounds.lock().unwrap().is_some_and(|[x0, y0, x1, y1]| {
+                (x0..=x1).contains(&rx) && (y0..=y1).contains(&ry)
+            });
 
             // Windows unfocused / swallowed-mousedown drag fallback (#87, #26):
             // 1. Keep `WS_EX_TRANSPARENT` cleared while the user is holding the primary button
@@ -8363,7 +8377,7 @@ fn start_hit_test_loop(
             } else if is_win7_ulw {
                 false
             } else {
-                !over_interactive
+                !(over_interactive || over_bulb)
             };
 
             #[cfg(not(target_os = "linux"))]
@@ -9490,6 +9504,7 @@ pub fn run() {
             menu_open,
             menu_anchor_tray: Arc::new(AtomicBool::new(false)),
             tail_picker_bounds: Arc::new(Mutex::new(None)),
+            bulb_bounds: Arc::new(Mutex::new(None)),
             menu_creating,
             live_creating: Arc::new(AtomicBool::new(false)),
             menu_close_gen: Arc::new(AtomicU64::new(0)),
@@ -10020,6 +10035,7 @@ pub fn run() {
             preview_sound_volume,
             set_menu_open,
             set_tail_picker_bounds,
+            set_bulb_bounds,
             save_tail_picker_selection,
             set_dragging,
             set_peek_edge,

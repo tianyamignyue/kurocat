@@ -1,5 +1,6 @@
 import { version as packageVersion } from '../package.json';
 import './pet.css';
+import './bulb.css';
 import type { PadPoint } from './trackpad';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
@@ -973,6 +974,23 @@ function handleFishingMenuCommand(cmd: FishingMenuCommand): void {
 
 // Lazy-loaded Three.js 3D engine (NEVER imported when user stays in 2D mode -> +0 MB overhead!)
 let engine3d: KuroCatEngine3D | null = null;
+const bulbButton = document.querySelector<HTMLButtonElement>('#pet-bulb')!;
+const bulbBoundsObserver = new ResizeObserver(() => {
+  const stage = petStageEl?.getBoundingClientRect();
+  const rect = bulbButton.getBoundingClientRect();
+  const bounds = stage?.width && stage.height && rect.width && rect.height ? [
+    (rect.left - stage.left) / stage.width, (rect.top - stage.top) / stage.height,
+    (rect.right - stage.left) / stage.width, (rect.bottom - stage.top) / stage.height,
+  ] : null;
+  void invoke('set_bulb_bounds', { bounds }).catch(console.warn);
+});
+bulbBoundsObserver.observe(bulbButton);
+if (petStageEl) bulbBoundsObserver.observe(petStageEl);
+bulbButton.addEventListener('click', () => {
+  const enabled = bulbButton.getAttribute('aria-pressed') !== 'true';
+  bulbButton.setAttribute('aria-pressed', String(enabled));
+  engine3d?.setBulbEnabled(enabled);
+});
 let loading3dPromise: Promise<void> | null = null;
 let dispose3dTimer: number | null = null;
 const IDLE_3D_DISPOSE_MS = 8000;
@@ -1501,6 +1519,8 @@ function syncEngine3DState(): void {
 
   engine3d.showKeyBubbles = settings.showKeyBubbles;
   apply3DRenderMode(engine3d, settings.renderMode ?? '3d');
+  bulbButton.hidden = settings.renderMode !== 'fur';
+  engine3d.setBulbEnabled(bulbButton.getAttribute('aria-pressed') === 'true');
   if (activeCat && !engine3d.isHandoverActive()) {
     engine3d.setCatSkin(activeCat);
   }
