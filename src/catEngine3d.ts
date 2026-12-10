@@ -5,7 +5,7 @@ import { DeskPawReach3D, deskPawReach } from './deskPawReach3d';
 import { PAW_IK_PROFILES } from './pawIkProfiles';
 import { TailKeyIk } from './tailKeyIk';
 import * as THREE from 'three';
-import { contactSoftShadows } from './contactSoftShadows';
+import { createDesktopShadowMaterial } from './contactSoftShadows';
 import {
   resolveCatContour,
   type CatContourResolved,
@@ -1884,13 +1884,10 @@ export class KuroCatEngine3D {
     this.catRoot.scale.setScalar(CAT_ROOT_SCALE);
     this.scene.add(this.catRoot);
 
-    this.backdrop = new THREE.Mesh(makeCyclorama(), new THREE.ShadowMaterial({ opacity: 0.28, depthWrite: false }));
+    this.backdrop = new THREE.Mesh(makeCyclorama(), createDesktopShadowMaterial(this.furSystem.desktopSkyLight));
     this.backdrop.renderOrder = -1;
     this.backdrop.name = 'Studio cyclorama';
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
-    this.backdrop.material.onBeforeCompile = shader => {
-      shader.fragmentShader = contactSoftShadows(shader.fragmentShader);
-    };
     this.backdrop.receiveShadow = true;
     this.scene.add(this.backdrop);
 

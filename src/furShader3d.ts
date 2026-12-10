@@ -491,18 +491,23 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
 export type FurPart = 'CAT_BODY' | 'QUADRUPED' | 'EAR' | 'TAIL' | 'ARM' | 'PAW';
 
 // Linear, normalized sky radiance. The sun disk is supplied by the direct light.
-function makeSkyMap(sun: THREE.Vector3): THREE.DataTexture {
+function makeSkyMap(sun: THREE.Vector3, diffuseSky: THREE.Color): THREE.DataTexture {
   const width = 128, height = 64;
   const pixels = new Uint8Array(width * height * 4);
   const dusk = 1 - THREE.MathUtils.smoothstep(Math.abs(sun.y), 0.04, 0.5);
   const illuminated = THREE.MathUtils.smoothstep(sun.y, -0.31, -0.04);
   const goldenHour = dusk * illuminated;
+  let weightSum = 0;
+  diffuseSky.setRGB(0, 0, 0);
   for (let y = 0; y < height; y++) {
     const lat = Math.PI * ((y + 0.5) / height - 0.5);
     const up = Math.sin(lat);
     const horizon = Math.exp(-5 * Math.abs(up));
     // Warm ground bounce and a broad apricot horizon, with cooler sky overhead.
     const warmth = goldenHour * (up < 0 ? 1 : 1 - 0.45 * up);
+    // Cosine-weight the upper hemisphere for diffuse light falling on the desktop.
+    const weight = Math.max(0, up) * Math.cos(lat);
+    weightSum += width * weight;
     for (let x = 0; x < width; x++) {
       const lon = 2 * Math.PI * ((x + 0.5) / width - 0.5);
       const towardSun = Math.max(0, Math.cos(lat) * (Math.cos(lon) * sun.x + Math.sin(lon) * sun.z) + up * sun.y);
@@ -513,8 +518,12 @@ function makeSkyMap(sun: THREE.Vector3): THREE.DataTexture {
       pixels[i + 1] = 255 * Math.min(1, sky * (0.72 - 0.06 * warmth) + glow * 0.24);
       pixels[i + 2] = 255 * Math.min(1, sky * (1 - 0.72 * warmth) + glow * 0.08);
       pixels[i + 3] = 255;
+      diffuseSky.r += pixels[i] * weight;
+      diffuseSky.g += pixels[i + 1] * weight;
+      diffuseSky.b += pixels[i + 2] * weight;
     }
   }
+  diffuseSky.multiplyScalar(1 / (255 * weightSum));
   const texture = new THREE.DataTexture(pixels, width, height);
   texture.mapping = THREE.EquirectangularReflectionMapping;
   texture.colorSpace = THREE.LinearSRGBColorSpace;
@@ -634,6 +643,8 @@ export class FurShaderSystem {
     depth?: THREE.MeshDepthMaterial;
   }>();
   private skyMap?: THREE.DataTexture;
+  private readonly diffuseSky = new THREE.Color();
+  public readonly desktopSkyLight = { value: new THREE.Color(0) };
   private readonly mappedSun = new THREE.Vector3();
   private sunLux = 0;
   public precompileShadowVariant<T>(count: number, compile: () => T): T {
@@ -712,7 +723,10 @@ export class FurShaderSystem {
     const replacements = new Map<THREE.Material, THREE.Material>();
     for (const [classic, pair] of this.variants) {
       if (enabled) {
-        this.skyMap ??= makeSkyMap(this.mappedSun.copy(this.sunLight.position));
+        if (!this.skyMap) {
+          this.skyMap = makeSkyMap(this.mappedSun.copy(this.sunLight.position), this.diffuseSky);
+          this.desktopSkyLight.value.copy(this.diffuseSky).multiplyScalar(this.reflectionIntensity);
+        }
         this.fiberMaps ??= makeShortFurMaps();
         pair.baseColor ??= pair.createBaseColor(this.fiberMaps.normal);
         pair.physical ??= pair.create(this.skyMap, pair.baseColor.target.texture);
@@ -1589,7 +1603,7 @@ export class FurShaderSystem {
       0.26 + 0.68 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30));
     if (this.skyMap && this.mappedSun.distanceToSquared(this.sunLight.position) > 0.0003) {
       const previous = this.skyMap;
-      this.skyMap = makeSkyMap(this.mappedSun.copy(this.sunLight.position));
+      this.skyMap = makeSkyMap(this.mappedSun.copy(this.sunLight.position), this.diffuseSky);
       for (const pair of this.variants.values()) if (pair.physical) pair.physical.envMap = this.skyMap;
       for (const detail of this.details.values()) detail.setEnvironmentMap(this.skyMap);
       previous.dispose();
@@ -1617,6 +1631,7 @@ export class FurShaderSystem {
     (this.uniforms.uCelestialWeights.value as THREE.Vector2).set(
       this.sunLight.intensity / 2.8, this.moonLight.intensity / 2.8);
     this.reflectionIntensity = this.skyLux * gain;
+    this.desktopSkyLight.value.copy(this.diffuseSky).multiplyScalar(this.reflectionIntensity);
     for (const detail of this.details.values()) detail.setEnvironmentIntensity(this.reflectionIntensity);
     for (const pair of this.variants.values()) {
       if (pair.physical) pair.physical.envMapIntensity = this.reflectionIntensity;

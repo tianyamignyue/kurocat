@@ -25,8 +25,7 @@ const softShadow = `
         return depth;
       #endif
     }
-    float studioShadow(sampler2D map, vec2 mapSize, ${packedDepth ? '' : 'float intensity,'}
-      float bias, float radius, vec4 coord) {
+    float studioVisibility(sampler2D map, vec2 mapSize, float bias, vec4 coord) {
       vec3 receiver = coord.xyz / coord.w;
       #ifdef USE_REVERSED_DEPTH_BUFFER
         receiver.z = 1.0 - receiver.z;
@@ -54,7 +53,11 @@ const softShadow = `
         `visible += step(receiver.z, studioDepth(map, receiver.xy + penumbra * (filterDisk * ${diskTap(i, 32)})));`).join('\n')}
       float coverage = visible / 32.0;
       // Taper the first and last coverage steps at the two edges of the penumbra.
-      coverage = smoothstep(0.0, 1.0, coverage);
+      return smoothstep(0.0, 1.0, coverage);
+    }
+    float studioShadow(sampler2D map, vec2 mapSize, ${packedDepth ? '' : 'float intensity,'}
+      float bias, float radius, vec4 coord) {
+      float coverage = studioVisibility(map, mapSize, bias, coord);
       return ${packedDepth ? 'coverage' : 'mix(1.0, coverage, intensity)'};
     }
     #define getShadow studioShadow
@@ -63,4 +66,43 @@ const softShadow = `
 
 export function contactSoftShadows(fragment: string): string {
   return fragment.replace('#include <shadowmap_pars_fragment>', softShadow);
+}
+
+// Shadow geometry controls opacity. The light reaching the desktop supplies the tint.
+export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color>): THREE.ShadowMaterial {
+  const material = new THREE.ShadowMaterial({ depthWrite: false });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.desktopSkyLight = skyLight;
+    shader.vertexShader = 'varying vec3 desktopNormal;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n desktopNormal = normalMatrix * normal;');
+    shader.fragmentShader = contactSoftShadows(shader.fragmentShader)
+      .replace('#include <shadowmask_pars_fragment>', 'uniform vec3 desktopSkyLight;\nvarying vec3 desktopNormal;')
+      .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `
+        vec3 incident = desktopSkyLight;
+        vec3 blocked = vec3(0.0);
+        float alpha = 0.0;
+        vec3 n = normalize(desktopNormal);
+        #pragma unroll_loop_start
+        for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+          {
+            vec3 light = directionalLights[ i ].color * max(dot(n, directionalLights[ i ].direction), 0.0);
+            incident += light;
+            #if defined(USE_SHADOWMAP) && UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS
+              DirectionalLightShadow s = directionalLightShadows[ i ];
+              float visibility = studioVisibility(directionalShadowMap[ i ], s.shadowMapSize,
+                s.shadowBias, vDirectionalShadowCoord[ i ]);
+              float occlusion = 1.0 - visibility;
+              alpha = max(alpha, occlusion);
+              blocked += light * occlusion;
+            #endif
+          }
+        }
+        #pragma unroll_loop_end
+        vec3 remaining = max(incident - blocked, vec3(0.0));
+        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+        vec3 tint = 0.16 * remaining / (1.0 + dot(remaining, luma));
+        gl_FragColor = vec4(tint, alpha);
+      `);
+  };
+  return material;
 }
