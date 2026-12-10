@@ -2080,7 +2080,7 @@ export class KuroCatEngine3D {
       blush.renderOrder = 9;
       blush.visible = false;
 
-      this.headMount.add(blush, eyeMesh, closedArc.mesh, squintSlit.mesh, happyArc.mesh);
+      this.addFacialFeatures(blush, eyeMesh, closedArc.mesh, squintSlit.mesh, happyArc.mesh);
       this.eyes.push({
         s,
         mesh: eyeMesh,
@@ -2101,7 +2101,7 @@ export class KuroCatEngine3D {
     this.eyebrowMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.eyebrowMat);
     this.eyebrowMesh.renderOrder = 13;
     this.eyebrowMesh.visible = false;
-    this.headMount.add(this.whiskerMesh, this.eyebrowMesh);
+    this.addFacialFeatures(this.whiskerMesh, this.eyebrowMesh);
 
     // 8) Delicate 3D Nose, Sculpted Mouth & Optional Blep Tongue
     {
@@ -2124,7 +2124,7 @@ export class KuroCatEngine3D {
       this.blepMesh.visible = false;
 
       this.faceGroup.add(this.noseMesh, this.mouthTube.mesh, this.blepMesh);
-      this.headMount.add(this.faceGroup);
+      this.addFacialFeatures(this.faceGroup);
 
       // 8a) Expressive 3D Yawn Mouth (cat "ω" upper lip anchored strictly BELOW nose + soft rounded jaw & nested pink tongue!)
       const yawnY = -0.092;
@@ -2167,7 +2167,7 @@ export class KuroCatEngine3D {
       this.yawnGroup.position.set(0, yawnY, yawnZ);
       this.yawnGroup.rotation.x = 0.14;
       this.yawnGroup.visible = false;
-      this.headMount.add(this.yawnGroup);
+      this.addFacialFeatures(this.yawnGroup);
 
       // 8b) Expressive 3D Cat Yowl Mouth ("老吴~" angry meow — plush feline "ω" upper muzzle lip, tapered rounded lower jaw & nested pink tongue!)
       const yowlShape = new THREE.Shape();
@@ -2208,7 +2208,7 @@ export class KuroCatEngine3D {
       this.yowlGroup.position.set(0, yawnY, yawnZ + 0.001);
       this.yowlGroup.rotation.x = 0.14;
       this.yowlGroup.visible = false;
-      this.headMount.add(this.yowlGroup);
+      this.addFacialFeatures(this.yowlGroup);
 
       this.lickTongueMesh = new THREE.Mesh(
         new THREE.CircleGeometry(0.040, 16),
@@ -2224,7 +2224,7 @@ export class KuroCatEngine3D {
       this.lickTongueMesh.position.set(0, -0.112, this.surfaceZ(0, -0.112) + 0.032);
       this.lickTongueMesh.renderOrder = 16;
       this.lickTongueMesh.visible = false;
-      this.headMount.add(this.lickTongueMesh);
+      this.addFacialFeatures(this.lickTongueMesh);
     }
 
     // 8b) Sculpted 3D Gaming Headset (auto-equipped on PC game detection or manual toggle!)
@@ -3672,6 +3672,15 @@ export class KuroCatEngine3D {
       e.mat.uniforms.uLimbalAmt.value = p.isDarkFur ? 0.22 : 0.56;
     }
     this.wakeRendering();
+  }
+
+  private addFacialFeatures(...features: THREE.Object3D[]): void {
+    for (const feature of features) {
+      feature.traverse(mesh => {
+        if (mesh instanceof THREE.Mesh) mesh.userData.castPartShadow = false;
+      });
+    }
+    this.headMount.add(...features);
   }
 
   private setPartRendering(enabled: boolean): void {

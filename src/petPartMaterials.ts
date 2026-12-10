@@ -61,8 +61,9 @@ export class PetPartMaterials {
       variant.physical.envMap = sky ?? null;
       variant.physical.envMapIntensity = intensity;
       mesh.material = variant.physical;
-      mesh.customDepthMaterial = variant.depth;
-      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.castShadow = mesh.userData.castPartShadow !== false;
+      mesh.customDepthMaterial = mesh.castShadow ? variant.depth : undefined;
+      mesh.receiveShadow = true;
     });
   }
 
