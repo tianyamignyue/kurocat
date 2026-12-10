@@ -1305,7 +1305,6 @@ export class KuroCatEngine3D {
   private previewLightSources?: FurLightSources;
   private previewSky?: PreviewSky;
   private lastLightTimestamp = -1;
-  private shadowWarmupVersion = 0;
 
   private readonly catRoot = new THREE.Group();
   // Scale around the seated hind toes, about 0.50 local units in front of the root.
@@ -1825,48 +1824,7 @@ export class KuroCatEngine3D {
     this.furSystem.invalidateBaseColors();
     this.applyChromaKeyState();
     this.wakeRendering();
-    if (this.renderer.shadowMap.enabled) this.scheduleShadowWarmup();
   };
-
-  private scheduleShadowWarmup(): void {
-    const version = ++this.shadowWarmupVersion;
-    const current = () => version === this.shadowWarmupVersion && !this.disposed &&
-      this.renderer.shadowMap.enabled && !this.isContextLost();
-    const idle = (work: () => void) => {
-      if (window.requestIdleCallback) window.requestIdleCallback(work, { timeout: 250 });
-      else window.setTimeout(work, 32);
-    };
-    idle(() => {
-      if (!current()) return;
-      const meshes: THREE.Mesh[] = [];
-      const seen = new Set<THREE.Material>();
-      this.scene.traverseVisible(object => {
-        if (object instanceof THREE.Mesh && !Array.isArray(object.material) &&
-          object.material.visible && !seen.has(object.material)) {
-          seen.add(object.material);
-          meshes.push(object);
-        }
-      });
-      const batch = new THREE.Group();
-      let index = 0, count = 0;
-      const compileBatch = () => {
-        if (!current() || !meshes.length) return;
-        batch.clear();
-        for (const mesh of meshes.slice(index, index + 4)) batch.add(mesh.clone(false));
-        index += 4;
-        // compileAsync gathers lights synchronously; restore live light flags before yielding.
-        const ready = this.furSystem.precompileShadowVariant(count, () =>
-          this.renderer.compileAsync(batch, this.camera, this.scene));
-        if (index >= meshes.length) { index = 0; count++; }
-        void ready.then(() => {
-          if (count < 2) idle(compileBatch);
-        }).catch(error => {
-          if (current()) console.warn('Fur shadow precompile failed', error);
-        });
-      };
-      compileBatch();
-    });
-  }
 
   constructor(canvas: HTMLCanvasElement, options?: { embedded?: boolean; stageHost?: HandoverStageHost }) {
     this.canvas = canvas;
@@ -3220,6 +3178,11 @@ export class KuroCatEngine3D {
     }
   }
 
+  public setBulbEnabled(enabled: boolean): void {
+    this.furSystem.setBulbEnabled(enabled);
+    this.wakeRendering();
+  }
+
   public setPreviewLighting(minute: number | null, sources: FurLightSources, sky?: PreviewSky): void {
     this.previewSky = sky;
     this.previewLightSources = sources;
@@ -3701,7 +3664,6 @@ export class KuroCatEngine3D {
     }
     const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base');
     if (detailChanged) this.wakeRendering();
-    if ((changed || detailChanged) && this.renderer.shadowMap.enabled) this.scheduleShadowWarmup();
     if (this.renderStyle === style) return;
     if (this.film) this.cancelHandover();
     this.renderStyle = style;

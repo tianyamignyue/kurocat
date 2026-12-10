@@ -5,17 +5,14 @@ export const shadowHalfWidth = 2;
 export const shadowNear = 1;
 export const shadowFar = 12;
 
-// Deterministic disk taps keep the penumbra stable when the pet or camera moves.
-function diskTap(i: number, count: number): string {
-  const angle = i * 2.39996323;
-  const radius = Math.sqrt((i + 0.5) / count);
-  return `vec2(${(radius * Math.cos(angle)).toFixed(6)}, ${(radius * Math.sin(angle)).toFixed(6)})`;
-}
-
 const packedDepth = Number(THREE.REVISION) <= 162;
 const softShadow = `
   #include <shadowmap_pars_fragment>
   #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_BASIC)
+    vec2 studioDiskTap(int i, float count) {
+      float angle = float(i) * 2.39996323;
+      return sqrt((float(i) + 0.5) / count) * vec2(cos(angle), sin(angle));
+    }
     float studioDepth(sampler2D map, vec2 uv) {
       vec4 sampleDepth = texture2D(map, uv);
       float depth = ${packedDepth ? 'unpackRGBAToDepth(sampleDepth)' : 'sampleDepth.r'};
@@ -43,24 +40,50 @@ const softShadow = `
       mat2 filterDisk = mat2(axis, -axis.y, axis.x);
       float blockerSum = 0.0, blockers = 0.0;
       float depth;
-      ${Array.from({ length: 16 }, (_, i) => `
-        depth = studioDepth(map, receiver.xy + searchRadius * ${i === 0 ? 'vec2(0.0)' : diskTap(i, 16)});
-        if (depth < receiver.z) { blockerSum += depth; blockers += 1.0; }`).join('')}
+      for (int i = 0; i < 16; ++i) {
+        vec2 tap = i == 0 ? vec2(0.0) : studioDiskTap(i, 16.0);
+        depth = studioDepth(map, receiver.xy + searchRadius * tap);
+        if (depth < receiver.z) { blockerSum += depth; blockers += 1.0; }
+      }
       if (blockers == 0.0) return 1.0;
       float penumbra = clamp((receiver.z - blockerSum / blockers) * slope, 0.75 / mapSize.x, 0.027);
       float visible = 0.0;
-      ${Array.from({ length: 32 }, (_, i) =>
-        `visible += step(receiver.z, studioDepth(map, receiver.xy + penumbra * (filterDisk * ${diskTap(i, 32)})));`).join('\n')}
+      for (int i = 0; i < 32; ++i) {
+        visible += step(receiver.z, studioDepth(map, receiver.xy + penumbra * (filterDisk * studioDiskTap(i, 32.0))));
+      }
       float coverage = visible / 32.0;
       // Taper the first and last coverage steps at the two edges of the penumbra.
       return smoothstep(0.0, 1.0, coverage);
     }
     float studioShadow(sampler2D map, vec2 mapSize, ${packedDepth ? '' : 'float intensity,'}
       float bias, float radius, vec4 coord) {
+      if (radius <= 0.0) return 1.0;
       float coverage = studioVisibility(map, mapSize, bias, coord);
       return ${packedDepth ? 'coverage' : 'mix(1.0, coverage, intensity)'};
     }
     #define getShadow studioShadow
+    #if NUM_POINT_LIGHT_SHADOWS > 0
+      float studioPointShadow(${packedDepth ? 'sampler2D' : 'samplerCube'} map, vec2 mapSize,
+        ${packedDepth ? '' : 'float intensity,'} float bias, float radius, vec4 coord, float nearClip, float farClip) {
+        if (radius <= 0.0) return 1.0;
+        float distanceToLight = length(coord.xyz);
+        vec3 direction = coord.xyz / max(distanceToLight, 0.00001);
+        vec3 up = abs(direction.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+        vec3 tangent = normalize(cross(up, direction));
+        vec3 bitangent = cross(direction, tangent);
+        // Filter in direction space so taps can cross cube-face boundaries.
+        float spread = 2.0 * radius / mapSize.x;
+        float visibility = 0.0;
+        for (int i = 0; i < 16; ++i) {
+          vec2 tap = studioDiskTap(i, 16.0) * spread;
+          vec3 ray = normalize(direction + tangent * tap.x + bitangent * tap.y);
+          visibility += getPointShadow(map, mapSize, ${packedDepth ? '' : 'intensity,'} bias, radius,
+            vec4(ray * distanceToLight, coord.w), nearClip, farClip);
+        }
+        return visibility / 16.0;
+      }
+      #define getPointShadow studioPointShadow
+    #endif
   #endif
 `;
 
@@ -75,13 +98,13 @@ export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color
   material.onBeforeCompile = shader => {
     shader.uniforms.desktopSkyLight = skyLight;
     shader.uniforms.desktopShadowWeights = shadowWeights;
-    shader.vertexShader = 'varying vec3 desktopNormal;\n' + shader.vertexShader.replace(
-      '#include <begin_vertex>', '#include <begin_vertex>\n desktopNormal = normalMatrix * normal;');
+    shader.vertexShader = 'varying vec3 desktopNormal, desktopViewPosition;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', '#include <project_vertex>\n desktopNormal = normalMatrix * normal; desktopViewPosition = mvPosition.xyz;');
     shader.fragmentShader = contactSoftShadows(shader.fragmentShader)
       .replace('#include <shadowmask_pars_fragment>', `
         uniform vec3 desktopSkyLight;
         uniform vec2 desktopShadowWeights;
-        varying vec3 desktopNormal;
+        varying vec3 desktopNormal, desktopViewPosition;
       `)
       .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `
         vec3 incident = desktopSkyLight;
@@ -95,9 +118,28 @@ export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color
             incident += light;
             #if defined(USE_SHADOWMAP) && UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS
               DirectionalLightShadow s = directionalLightShadows[ i ];
-              float visibility = studioVisibility(directionalShadowMap[ i ], s.shadowMapSize,
-                s.shadowBias, vDirectionalShadowCoord[ i ]);
+              float visibility = desktopShadowWeights[ UNROLLED_LOOP_INDEX ] > 0.0
+                ? studioVisibility(directionalShadowMap[ i ], s.shadowMapSize, s.shadowBias, vDirectionalShadowCoord[ i ])
+                : 1.0;
               float occlusion = (1.0 - visibility) * desktopShadowWeights[ UNROLLED_LOOP_INDEX ];
+              alpha = max(alpha, occlusion);
+              blocked += light * occlusion;
+            #endif
+          }
+        }
+        #pragma unroll_loop_end
+        #pragma unroll_loop_start
+        for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+          {
+            IncidentLight bulb;
+            getPointLightInfo(pointLights[ i ], desktopViewPosition, bulb);
+            vec3 light = bulb.color * max(dot(n, bulb.direction), 0.0);
+            incident += light;
+            #if defined(USE_SHADOWMAP) && UNROLLED_LOOP_INDEX < NUM_POINT_LIGHT_SHADOWS
+              PointLightShadow s = pointLightShadows[ i ];
+              float occlusion = 1.0 - getPointShadow(pointShadowMap[ i ], s.shadowMapSize,
+                ${packedDepth ? '' : 's.shadowIntensity,'} s.shadowBias, s.shadowRadius, vPointShadowCoord[ i ],
+                s.shadowCameraNear, s.shadowCameraFar);
               alpha = max(alpha, occlusion);
               blocked += light * occlusion;
             #endif
@@ -106,7 +148,7 @@ export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color
         #pragma unroll_loop_end
         vec3 remaining = max(incident - blocked, vec3(0.0));
         const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-        vec3 tint = 0.16 * remaining / (1.0 + dot(remaining, luma));
+        vec3 tint = 0.5 * remaining / (1.0 + dot(remaining, luma));
         gl_FragColor = vec4(tint, alpha);
       `);
   };

@@ -28,13 +28,14 @@ type Source = THREE.MeshBasicMaterial | THREE.ShaderMaterial;
 interface Variant {
   physical: THREE.MeshPhysicalMaterial;
   depth?: THREE.MeshDepthMaterial;
+  distance?: THREE.MeshDistanceMaterial;
   dispose: () => void;
 }
 
 export class PetPartMaterials {
   private readonly variants = new Map<Source, Variant>();
   private readonly originals = new WeakMap<THREE.Mesh, {
-    material: Source; cast: boolean; receive: boolean; depth?: THREE.Material;
+    material: Source; cast: boolean; receive: boolean; depth?: THREE.Material; distance?: THREE.Material;
   }>();
 
   setRendering(root: THREE.Object3D, enabled: boolean, sky: THREE.Texture | undefined, intensity: number): void {
@@ -47,6 +48,7 @@ export class PetPartMaterials {
           mesh.castShadow = original.cast;
           mesh.receiveShadow = original.receive;
           mesh.customDepthMaterial = original.depth;
+          mesh.customDistanceMaterial = original.distance;
           this.originals.delete(mesh);
         }
         return;
@@ -57,12 +59,13 @@ export class PetPartMaterials {
         && !paintByMaterial.has(source)) return;
       const variant = this.variants.get(source) ?? this.create(source);
       this.originals.set(mesh, { material: source, cast: mesh.castShadow, receive: mesh.receiveShadow,
-        depth: mesh.customDepthMaterial });
+        depth: mesh.customDepthMaterial, distance: mesh.customDistanceMaterial });
       variant.physical.envMap = sky ?? null;
       variant.physical.envMapIntensity = intensity;
       mesh.material = variant.physical;
       mesh.castShadow = mesh.userData.castPartShadow !== false;
       mesh.customDepthMaterial = mesh.castShadow ? variant.depth : undefined;
+      mesh.customDistanceMaterial = mesh.castShadow ? variant.distance : undefined;
       mesh.receiveShadow = true;
     });
   }
@@ -115,14 +118,20 @@ export class PetPartMaterials {
           '#include <alphatest_fragment>', 'if (diffuseColor.a * partOpacity < 0.15) discard;');
       };
     }
+    const distance = depth ? new THREE.MeshDistanceMaterial() : undefined;
+    if (depth && distance) {
+      distance.customProgramCacheKey = depth.customProgramCacheKey;
+      distance.onBeforeCompile = depth.onBeforeCompile;
+    }
     const dispose = () => {
       source.removeEventListener('dispose', dispose);
       physical.dispose();
       depth?.dispose();
+      distance?.dispose();
       this.variants.delete(source);
     };
     source.addEventListener('dispose', dispose);
-    const variant = { physical, depth, dispose };
+    const variant = { physical, depth, distance, dispose };
     this.variants.set(source, variant);
     return variant;
   }

@@ -470,12 +470,16 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
 export type FurPart = 'CAT_BODY' | 'QUADRUPED' | 'EAR' | 'TAIL' | 'ARM' | 'PAW';
 
 // Linear, normalized sky radiance. The sun disk is supplied by the direct light.
-function makeSkyMap(sun: THREE.Vector3, diffuseSky: THREE.Color): THREE.DataTexture {
+function makeSkyMap(sun: THREE.Vector3, diffuseSky: THREE.Color, bulbColor?: THREE.Color): THREE.DataTexture {
   const width = 128, height = 64;
   const pixels = new Uint8Array(width * height * 4);
   const dusk = 1 - THREE.MathUtils.smoothstep(Math.abs(sun.y), 0.04, 0.5);
   const illuminated = THREE.MathUtils.smoothstep(sun.y, -0.31, -0.04);
   const goldenHour = dusk * illuminated;
+  // Mix lamp bounce into the sky chromaticity while retaining the sky's luminance.
+  const luma = new THREE.Vector3(0.2126, 0.7152, 0.0722);
+  const bounce = bulbColor?.clone().multiplyScalar(1 /
+    (bulbColor.r * luma.x + bulbColor.g * luma.y + bulbColor.b * luma.z));
   let weightSum = 0;
   diffuseSky.setRGB(0, 0, 0);
   for (let y = 0; y < height; y++) {
@@ -493,9 +497,13 @@ function makeSkyMap(sun: THREE.Vector3, diffuseSky: THREE.Color): THREE.DataText
       const glow = illuminated * towardSun ** 4 * horizon;
       const sky = up < 0 ? 0.08 + 0.18 * horizon : 0.50 + 0.24 * horizon;
       const i = 4 * (y * width + x);
-      pixels[i] = 255 * Math.min(1, sky * (0.52 + 0.95 * warmth) + glow * (0.22 + dusk * 0.65));
-      pixels[i + 1] = 255 * Math.min(1, sky * (0.72 - 0.06 * warmth) + glow * 0.24);
-      pixels[i + 2] = 255 * Math.min(1, sky * (1 - 0.72 * warmth) + glow * 0.08);
+      const r = Math.min(1, sky * (0.52 + 0.95 * warmth) + glow * (0.22 + dusk * 0.65));
+      const g = Math.min(1, sky * (0.72 - 0.06 * warmth) + glow * 0.24);
+      const b = Math.min(1, sky * (1 - 0.72 * warmth) + glow * 0.08);
+      const brightness = r * luma.x + g * luma.y + b * luma.z;
+      pixels[i] = 255 * (bounce ? Math.min(1, THREE.MathUtils.lerp(r, brightness * bounce.r, 0.65)) : r);
+      pixels[i + 1] = 255 * (bounce ? Math.min(1, THREE.MathUtils.lerp(g, brightness * bounce.g, 0.65)) : g);
+      pixels[i + 2] = 255 * (bounce ? Math.min(1, THREE.MathUtils.lerp(b, brightness * bounce.b, 0.65)) : b);
       pixels[i + 3] = 255;
       diffuseSky.r += pixels[i] * weight;
       diffuseSky.g += pixels[i + 1] * weight;
@@ -625,6 +633,7 @@ export class FurShaderSystem {
     source?: THREE.Mesh;
     physical?: THREE.MeshPhysicalMaterial;
     depth?: THREE.MeshDepthMaterial;
+    distance?: THREE.MeshDistanceMaterial;
   }>();
   private skyMap?: THREE.DataTexture;
   private readonly diffuseSky = new THREE.Color();
@@ -632,17 +641,6 @@ export class FurShaderSystem {
   public readonly desktopShadowWeights = { value: new THREE.Vector2() };
   private readonly mappedSun = new THREE.Vector3();
   private sunLux = 0;
-  public precompileShadowVariant<T>(count: number, compile: () => T): T {
-    const sun = this.sunLight.castShadow, moon = this.moonLight.castShadow;
-    this.sunLight.castShadow = count === 1;
-    this.moonLight.castShadow = false;
-    try {
-      return compile();
-    } finally {
-      this.sunLight.castShadow = sun;
-      this.moonLight.castShadow = moon;
-    }
-  }
   private moonLux = 0;
   private skyLux = 0;
   private exposureEV = NaN;
@@ -655,6 +653,36 @@ export class FurShaderSystem {
   private readonly sunLight = new THREE.DirectionalLight();
   private readonly moonLight = new THREE.DirectionalLight(0xe3eafa);
   private readonly celestialRig = new THREE.Group();
+  private readonly bulb = new THREE.PointLight(0xffad64, 1, 0, 2);
+  private bulbReferenceGain = 1;
+
+  private bulbEnabled = false;
+  private shadowsEnabled = true;
+
+  public setBulbEnabled(enabled: boolean): void {
+    if (this.bulbEnabled === enabled) return;
+    this.bulbEnabled = enabled;
+    this.updateBulb();
+    if (this.skyMap) this.refreshSkyMap();
+  }
+
+  private updateBulb(): void {
+    this.bulb.intensity = this.bulbEnabled ? 38 * this.bulbReferenceGain * this.appliedGain : 0;
+    this.bulb.shadow.autoUpdate = this.bulbEnabled && this.shadowsEnabled;
+    this.bulb.shadow.radius = this.bulb.shadow.autoUpdate ? 2.5 : 0;
+  }
+
+  private refreshSkyMap(): void {
+    const previous = this.skyMap;
+    const map = makeSkyMap(this.mappedSun.copy(this.sunLight.position), this.diffuseSky,
+      this.bulbEnabled ? this.bulb.color : undefined);
+    this.skyMap = map;
+    for (const pair of this.variants.values()) if (pair.physical) pair.physical.envMap = map;
+    for (const detail of this.details.values()) detail.setEnvironmentMap(map);
+    this.partMaterials.setEnvironment(map, this.reflectionIntensity);
+    this.desktopSkyLight.value.copy(this.diffuseSky).multiplyScalar(this.reflectionIntensity);
+    previous?.dispose();
+  }
 
   public followShadowCenter(root: THREE.Vector3): void {
     this.celestialRig.position.copy(root);
@@ -707,12 +735,11 @@ export class FurShaderSystem {
     for (const [classic, pair] of this.variants) {
       if (enabled) {
         if (!this.skyMap) {
-          this.skyMap = makeSkyMap(this.mappedSun.copy(this.sunLight.position), this.diffuseSky);
-          this.desktopSkyLight.value.copy(this.diffuseSky).multiplyScalar(this.reflectionIntensity);
+          this.refreshSkyMap();
         }
         this.fiberMaps ??= makeShortFurMaps();
         pair.baseColor ??= pair.createBaseColor(this.fiberMaps.normal);
-        pair.physical ??= pair.create(this.skyMap, pair.baseColor.target.texture);
+        pair.physical ??= pair.create(this.skyMap!, pair.baseColor.target.texture);
         replacements.set(classic, pair.physical);
       } else if (pair.physical) {
         replacements.set(pair.physical, classic);
@@ -727,6 +754,7 @@ export class FurShaderSystem {
           object.material = replacement;
           object.castShadow = object.receiveShadow = enabled;
           object.customDepthMaterial = enabled ? pair?.depth : undefined;
+          object.customDistanceMaterial = enabled ? pair?.distance : undefined;
         }
       }
     });
@@ -761,12 +789,14 @@ export class FurShaderSystem {
     for (const pair of this.variants.values()) {
       pair.physical?.dispose();
       pair.depth?.dispose();
+      pair.distance?.dispose();
       pair.baseColor?.dispose();
     }
     this.variants.clear();
     this.skyMap?.dispose();
     this.sunLight.shadow.dispose();
     this.moonLight.shadow.dispose();
+    this.bulb.shadow.dispose();
     if (this.fiberMaps) Object.values(this.fiberMaps).forEach(texture => texture.dispose());
   }
 
@@ -774,6 +804,20 @@ export class FurShaderSystem {
     this.sunLight.name = 'Portrait sun';
     this.moonLight.name = 'Portrait moon';
     this.celestialRig.scale.setScalar(6);
+    this.bulb.name = 'Portrait bulb';
+    // Keep light and sampler counts stable. Inactive shadows skip both drawing and sampling.
+    this.bulb.castShadow = this.sunLight.castShadow = this.moonLight.castShadow = true;
+    this.updateBulb();
+    // Rig units are six world units. Place the bulb above, right and in front of the pet.
+    this.bulb.position.set(0.504, 0.528, 0.576);
+    this.bulb.shadow.mapSize.set(1024, 1024);
+    this.bulb.shadow.camera.near = 0.25;
+    this.bulb.shadow.camera.far = 18;
+    this.bulb.shadow.camera.updateProjectionMatrix();
+    this.bulb.shadow.camera.layers.enableAll();
+    this.bulb.shadow.bias = -0.00025;
+    this.bulb.shadow.normalBias = 0.008;
+    this.celestialRig.add(this.bulb);
     for (const light of [this.sunLight, this.moonLight]) {
       this.celestialRig.add(light, light.target);
       const shadow = light.shadow;
@@ -1362,15 +1406,18 @@ export class FurShaderSystem {
     });
     // Reuse the visible coat's bend, head rotation and paw indentation in its depth pass.
     const depth = part === 'CAT_BODY' ? new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }) : undefined;
-    if (depth) {
+    const distance = depth ? new THREE.MeshDistanceMaterial() : undefined;
+    if (depth && distance) {
       depth.onBeforeCompile = shader => {
         Object.assign(shader.uniforms, this.uniforms);
         shader.vertexShader = '#define CAT_BODY 1\n' + vertexInputs + shader.vertexShader.replace(
           '#include <begin_vertex>', 'vec3 transformed = position; vec3 furNormal = normal; deformFur(transformed, furNormal);');
       };
+      distance.onBeforeCompile = depth.onBeforeCompile;
     }
     this.variants.set(classic, {
       depth,
+      distance,
       createBaseColor: normal => new FurBaseColorMap(part, defines, furPattern, this.uniforms, normal),
       create: (envMap, baseColor) => {
         const maps = this.fiberMaps!;
@@ -1576,6 +1623,9 @@ export class FurShaderSystem {
     const autoEV = THREE.MathUtils.clamp(Math.log2(adaptedLux / 2.5), -5, 16);
     const highSun = THREE.MathUtils.smoothstep(sunAltitude, 8, 28);
     this.targetEV = sky?.fixedEV ?? (autoEV + 0.40 * highSun);
+    // Reference the portrait lamp to the adapted scene so it remains usable at night.
+    this.bulbReferenceGain = 2 ** autoEV;
+    this.shadowsEnabled = sources.selfShadow !== false;
     this.uniforms.uCoatSaturation.value = 1 + 0.20 * highSun;
     // A scrubbed or frozen preview must settle on the same reference exposure in one frame.
     if (!Number.isFinite(this.exposureEV) || sky) this.exposureEV = this.targetEV;
@@ -1584,19 +1634,19 @@ export class FurShaderSystem {
     // Shadow cost tracks the direct-light contribution. Keep the dominant light at night too.
     const strongest = Math.max(this.sunLux, this.moonLux);
     for (const [light, lux] of [[this.sunLight, this.sunLux], [this.moonLight, this.moonLux]] as const) {
-      const threshold = light.castShadow ? 0.005 : 0.01;
-      light.castShadow = sources.selfShadow !== false && lux > 0 && lux >= strongest * threshold;
+      const threshold = light.shadow.autoUpdate ? 0.005 : 0.01;
+      light.shadow.autoUpdate = this.shadowsEnabled && lux > 0 && lux >= strongest * threshold;
+      light.shadow.radius = light.shadow.autoUpdate ? 1 : 0;
     }
     // A grazing sun casts an extremely long silhouette. Ease it in over the
     // first six degrees. Moon shadows also need enough light to stand out in twilight.
     const { smoothstep } = THREE.MathUtils;
-    const sunWeight = this.sunLight.castShadow ? smoothstep(sunAltitude, 0, 6)
+    const sunWeight = this.sunLight.shadow.autoUpdate ? smoothstep(sunAltitude, 0, 6)
       * smoothstep(this.sunLux / strongest, 0.01, 0.1) : 0;
-    const moonWeight = this.moonLight.castShadow ? smoothstep(moonAltitude, 0, 6)
+    const moonWeight = this.moonLight.shadow.autoUpdate ? smoothstep(moonAltitude, 0, 6)
       * smoothstep(this.moonLux, 0.005, 0.025)
       * smoothstep(this.moonLux / Math.max(strongest, scatteredSun), 0.01, 0.1) : 0;
-    // Three packs shadow casters first, preserving sun-before-moon order when both cast.
-    this.desktopShadowWeights.value.set(this.sunLight.castShadow ? sunWeight : moonWeight, moonWeight);
+    this.desktopShadowWeights.value.set(sunWeight, moonWeight);
     // Keep markings readable through twilight as the daylight meter adapts.
     // Express the sky fill in lux so fixed exposures still respond normally.
     const twilight = smoothstep(sunAltitude, -24, -10) * (1 - smoothstep(sunAltitude, 0, 12));
@@ -1608,11 +1658,7 @@ export class FurShaderSystem {
     this.sunLight.color.setRGB(1, 0.52 + 0.46 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30),
       0.26 + 0.68 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30));
     if (this.skyMap && this.mappedSun.distanceToSquared(this.sunLight.position) > 0.0003) {
-      const previous = this.skyMap;
-      this.skyMap = makeSkyMap(this.mappedSun.copy(this.sunLight.position), this.diffuseSky);
-      for (const pair of this.variants.values()) if (pair.physical) pair.physical.envMap = this.skyMap;
-      for (const detail of this.details.values()) detail.setEnvironmentMap(this.skyMap);
-      previous.dispose();
+      this.refreshSkyMap();
     }
     (this.uniforms.uDaylightTint.value as THREE.Color).lerpColors(a.tint, b.tint, t);
     this.appliedGain = -1;
@@ -1630,6 +1676,7 @@ export class FurShaderSystem {
     if (gain === this.appliedGain) return;
     this.appliedGain = gain;
     this.sunLight.intensity = this.sunLux * gain;
+    this.updateBulb();
     this.moonLight.intensity = this.moonLux * gain;
     (this.uniforms.uCelestialWeights.value as THREE.Vector2).set(
       this.sunLight.intensity / 2.8, this.moonLight.intensity / 2.8);
