@@ -633,6 +633,17 @@ export class FurShaderSystem {
   private skyMap?: THREE.DataTexture;
   private readonly mappedSun = new THREE.Vector3();
   private sunLux = 0;
+  public precompileShadowVariant<T>(count: number, compile: () => T): T {
+    const sun = this.sunLight.castShadow, moon = this.moonLight.castShadow;
+    this.sunLight.castShadow = count === 1;
+    this.moonLight.castShadow = false;
+    try {
+      return compile();
+    } finally {
+      this.sunLight.castShadow = sun;
+      this.moonLight.castShadow = moon;
+    }
+  }
   private moonLux = 0;
   private skyLux = 0;
   private exposureEV = NaN;
@@ -1557,8 +1568,12 @@ export class FurShaderSystem {
     if (!Number.isFinite(this.exposureEV) || sky) this.exposureEV = this.targetEV;
     this.sunLux = sources.sun ? sun : 0;
     this.moonLux = sources.moon ? moon : 0;
-    this.sunLight.castShadow = sources.selfShadow !== false && this.sunLux > 0;
-    this.moonLight.castShadow = sources.selfShadow !== false && this.moonLux > 0;
+    // Shadow cost tracks the direct-light contribution. Keep the dominant light at night too.
+    const strongest = Math.max(this.sunLux, this.moonLux);
+    for (const [light, lux] of [[this.sunLight, this.sunLux], [this.moonLight, this.moonLux]] as const) {
+      const threshold = light.castShadow ? 0.005 : 0.01;
+      light.castShadow = sources.selfShadow !== false && lux > 0 && lux >= strongest * threshold;
+    }
     this.skyLux = sources.environment ? skyHorizontal : 0;
     this.sunLight.color.setRGB(1, 0.52 + 0.46 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30),
       0.26 + 0.68 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30));
