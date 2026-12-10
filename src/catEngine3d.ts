@@ -3177,14 +3177,17 @@ export class KuroCatEngine3D {
   private syncDaylight(): void {
     const now = Date.now();
     const minute = Math.floor(now / 60000);
-    if (minute === this.lastLightClockMinute) return;
-    this.lastLightClockMinute = minute;
-    const instant = new Date(this.previewSky?.timestamp ?? minute * 60000);
-    if (!this.previewSky && this.previewLightMinute !== null) {
-      instant.setHours(Math.floor(this.previewLightMinute / 60), this.previewLightMinute % 60);
+    if (minute === this.lastLightClockMinute) {
+      this.furSystem.updateExposure();
+    } else {
+      this.lastLightClockMinute = minute;
+      const instant = new Date(this.previewSky?.timestamp ?? minute * 60000);
+      if (!this.previewSky && this.previewLightMinute !== null) {
+        instant.setHours(Math.floor(this.previewLightMinute / 60), this.previewLightMinute % 60);
+      }
+      const localMinute = this.previewLightMinute ?? instant.getHours() * 60 + instant.getMinutes();
+      this.furSystem.setDaylightMinute(localMinute, instant, this.previewLightSources, this.previewSky);
     }
-    const localMinute = this.previewLightMinute ?? instant.getHours() * 60 + instant.getMinutes();
-    this.furSystem.setDaylightMinute(localMinute, instant, this.previewLightSources, this.previewSky);
   }
 
   public onDesktopStageCancelled(id: number): void {

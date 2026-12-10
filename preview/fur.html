@@ -47,7 +47,7 @@
             <strong id="light-label">毛皮光源</strong>
             <label><input id="sun-light" type="checkbox" checked>太阳光</label>
             <label><input id="moon-light" type="checkbox" checked>月光</label>
-            <label><input id="rim-light" type="checkbox" checked>轮廓光</label>
+            <label><input id="rim-light" type="checkbox">轮廓光</label>
             <label><input id="environment-light" type="checkbox" checked>环境光</label>
           </fieldset>
           <span id="classic-light-note" hidden>经典 3D 使用内置着色</span>
@@ -67,6 +67,9 @@
             <label>UTC 偏移（小时）<input id="offset" type="number" min="-12" max="14" step="0.25" value="8" required></label>
           </span>
           <label>日期 <input id="sky-date" type="date" min="1900-01-01" max="2100-12-31" required></label>
+          <label>曝光 <select id="exposure"><option value="">自动</option>
+            <option value="15">固定 EV 15（日间）</option><option value="7">固定 EV 7（暮光）</option>
+            <option value="-3">固定 EV −3（月夜）</option></select></label>
           <label class="clock">当地时间 <input id="light-time" type="range" min="0" max="1439" step="1"
             aria-label="光照时间"><output for="light-time"></output></label>
           <label><input id="local-time" type="checkbox" checked>跟随当前日期和时间</label>
@@ -101,7 +104,9 @@
         clockLabel.value = time;
         clock.setAttribute('aria-valuetext', time);
         if (!date.reportValidity()) return;
-        return { latitude, longitude, timestamp: date.valueAsNumber + minute * 60000 - offset * 3600000 };
+        const ev = document.querySelector('#exposure').value;
+        return { latitude, longitude, fixedEV: ev === '' ? undefined : Number(ev),
+          timestamp: date.valueAsNumber + minute * 60000 - offset * 3600000 };
       }
       function update() {
         const sky = displayClock();

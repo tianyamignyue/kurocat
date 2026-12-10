@@ -186,7 +186,7 @@ if (furComparison) {
       || !Number.isFinite(sky.longitude) || Math.abs(sky.longitude) > 180)) return;
     engine3d.setPreviewLighting(typeof event.data.lightMinute === 'number' ? event.data.lightMinute : null, {
       sun: (lights?.sun ?? lights?.key) !== false, moon: (lights?.moon ?? lights?.key) !== false,
-      rim: lights?.rim !== false, environment: lights?.environment !== false,
+      rim: lights?.rim === true, environment: lights?.environment !== false,
     }, sky);
     engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail);
     if (!paused && (azimuth === 0 || azimuth === 35 || azimuth === -35) && azimuth !== previewAzimuth) {

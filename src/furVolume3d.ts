@@ -194,6 +194,11 @@ export class FurDetail {
     if (this.shells) this.shells.material.envMapIntensity = intensity;
   }
 
+  setEnvironmentMap(texture: THREE.Texture): void {
+    this.fins.material.envMap = texture;
+    if (this.shells) this.shells.material.envMap = texture;
+  }
+
   syncMovingRoots(): void {
     if (this.fins.visible) this.strips.sync();
   }
