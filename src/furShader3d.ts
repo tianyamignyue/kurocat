@@ -791,6 +791,7 @@ export class FurShaderSystem {
       uMoonDirection: { value: this.moonLight.position },
       uCelestialWeights: { value: new THREE.Vector2() },
       uLayeredCoat: { value: 0 },
+      uCoatSaturation: { value: 1 },
       uFur: { value: new THREE.Color('#141315') },
       uLight: { value: new THREE.Color('#f7f5ee') },
       uDark: { value: new THREE.Color('#141315') },
@@ -1468,7 +1469,7 @@ export class FurShaderSystem {
             }
           `;
           shader.fragmentShader = layeredCoat + bodyGroom + 'uniform vec3 uDaylightTint;\nvarying vec3 vRest, vFurNormal;\nvarying float vAlong;\n'
-            + sampleFurTile + shader.fragmentShader
+            + 'uniform float uCoatSaturation;\n' + sampleFurTile + shader.fragmentShader
             .replace('#include <map_fragment>', `
               vec2 groomUv = vNormalMapUv;
               float crown = 0.0;
@@ -1536,6 +1537,11 @@ export class FurShaderSystem {
                 outgoingLight *= (0.65 + 0.35 * excess / (0.35 + excess)) / peak;
               }
               #include <opaque_fragment>
+            `)
+            .replace('#include <tonemapping_fragment>', `
+              #include <tonemapping_fragment>
+              float coatLuma = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+              gl_FragColor.rgb = max(vec3(0.0), mix(vec3(coatLuma), gl_FragColor.rgb, uCoatSaturation));
             `);
         };
         return material;
@@ -1568,7 +1574,9 @@ export class FurShaderSystem {
     const daylightWeight = daylightLux / (daylightLux + 4000);
     const adaptedLux = THREE.MathUtils.lerp(meterLux, 40960, daylightWeight);
     const autoEV = THREE.MathUtils.clamp(Math.log2(adaptedLux / 2.5), -5, 16);
-    this.targetEV = sky?.fixedEV ?? autoEV;
+    const highSun = THREE.MathUtils.smoothstep(sunAltitude, 8, 28);
+    this.targetEV = sky?.fixedEV ?? (autoEV + 0.40 * highSun);
+    this.uniforms.uCoatSaturation.value = 1 + 0.20 * highSun;
     // A scrubbed or frozen preview must settle on the same reference exposure in one frame.
     if (!Number.isFinite(this.exposureEV) || sky) this.exposureEV = this.targetEV;
     this.sunLux = sources.sun ? sun : 0;
