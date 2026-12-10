@@ -162,7 +162,8 @@ export class FurDetail {
     const geometry = this.body.geometry;
     if (this.coat.defines?.CAT_BODY) return makeFins(geometry, 8);
     // The side-view hairs lean toward decreasing U. Point them toward the tail tip.
-    if (this.coat.defines?.TAIL && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -5);
+    if (this.coat.defines?.TAIL && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -2.8);
+    if (this.coat.defines?.ARM && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -1.4);
     if (this.coat.defines?.EAR) return makeFins(geometry, -2, true);
     return makeFins(geometry, 1.4);
   }
@@ -262,7 +263,18 @@ export class FurDetail {
           #elif defined(PAW)
             // Paws are unit spheres scaled separately along each axis.
             float top = smoothstep(0.22, 0.84, normal.y);
-            float pile = 0.078 * (1.0 - 0.88 * top) * smoothstep(-0.22, 0.12, p.y);
+            float pile = mix(0.058, 0.046, top) * smoothstep(-0.24, 0.08, p.y);
+            #ifdef FUR_FIN
+              // Keep isolated silhouette hairs inside the soft outer coat.
+              pile *= 0.58;
+            #endif
+          #elif defined(ARM) && !defined(LIMB_CAP)
+            float armCoat = smoothstep(0.0, 0.28, along) * (1.0 - smoothstep(0.80, 1.0, along));
+            float pile = mix(0.0088, 0.017, armCoat);
+          #elif defined(TAIL) && !defined(LIMB_CAP)
+            // Keep the coat flush at the root and blend into the rounded tip cap.
+            float tailCoat = smoothstep(0.04, 0.35, along) * (1.0 - smoothstep(0.86, 1.0, along));
+            float pile = mix(0.011, 0.023, tailCoat);
           #else
             float pile = 0.011;
             #ifdef ARM
@@ -284,7 +296,12 @@ export class FurDetail {
           #elif !defined(FUR_FIN)
             vFiberUv = uv * vec2(3.0, 2.0);
             #if defined(TAIL) && !defined(LIMB_CAP)
-              vFiberUv = uv * vec2(2.0, 6.0);
+              // Shift the outer slice toward the tip, along increasing tube V.
+              vFiberUv = uv * vec2(2.0, 3.0) - vec2(0.0, h * tailCoat * 0.035);
+            #elif defined(ARM) && !defined(LIMB_CAP)
+              vFiberUv = uv * vec2(1.6, 1.8) - vec2(0.0, h * armCoat * 0.026);
+            #elif defined(PAW)
+              vFiberUv = uv * vec2(1.8, 1.4);
             #endif
             vFiberUv.y -= h * 0.012;
           #endif
@@ -299,6 +316,12 @@ export class FurDetail {
             down = vec3(0, 0, 1);
           #elif defined(ARM) || defined(TAIL)
             down = vec3(0);
+            #if defined(TAIL) && defined(FUR_FIN) && !defined(LIMB_CAP)
+              // Fin tangents follow the circumference of the animated tube.
+              down = cross(n, tangent.xyz) * tailCoat;
+            #elif defined(ARM) && defined(FUR_FIN) && !defined(LIMB_CAP)
+              down = cross(n, tangent.xyz) * armCoat;
+            #endif
           #endif
           vec3 flow = down - n * dot(n, down);
           vec3 growth = n + flow * 0.85;
@@ -318,6 +341,12 @@ export class FurDetail {
             float sampleCoverage = texture2D(uTile, vFiberUv).r;
             float coverage = mix(1.0, sampleCoverage, smoothstep(0.02, 0.32, vFiberUv.y));
             float tipFade = 1.0 - smoothstep(0.40, 1.0, vFiberUv.y);
+            #if defined(TAIL) && !defined(LIMB_CAP)
+              // Break up the fringe into uneven locks that survive texture minification.
+              float phase = 6.2831853 * vFiberUv.x;
+              float lock = 0.5 + 0.5 * sin(5.0 * phase + 1.2 * sin(2.0 * phase));
+              tipFade = 1.0 - smoothstep(0.30 + 0.35 * lock, 0.65 + 0.35 * lock, vFiberUv.y);
+            #endif
             float alpha = coverage * tipFade * (1.0 - smoothstep(0.12, 0.39, layerFacing));
           #else
             float density = texture2D(uTile, vFiberUv).r;

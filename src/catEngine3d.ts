@@ -2494,7 +2494,7 @@ export class KuroCatEngine3D {
   }
 
   private makePlushPawGeo(): THREE.SphereGeometry {
-    const g = new THREE.SphereGeometry(1, 18, 12);
+    const g = new THREE.SphereGeometry(1, 32, 18);
     const q = g.attributes.position;
     for (let i = 0; i < q.count; i++) {
       const x = q.getX(i);
