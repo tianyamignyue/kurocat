@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { contactSoftShadows, shadowFar, shadowHalfWidth, shadowNear } from './contactSoftShadows';
 import { Body, Equator, Horizon, Illumination, Observer } from 'astronomy-engine';
 import { FurBaseColorMap } from './furBaseColorMap';
 import { FurDetail, FurDetailTiles, type FurDetailMode } from './furVolume3d';
@@ -7,6 +8,7 @@ import type { CatSkinConfig, CatSpot } from './catSkins';
 const MAX_CUSTOM_SPOTS = 16;
 
 export interface FurLightSources {
+  selfShadow?: boolean;
   sun: boolean;
   moon: boolean;
   rim: boolean;
@@ -626,6 +628,7 @@ export class FurShaderSystem {
     baseColor?: FurBaseColorMap;
     source?: THREE.Mesh;
     physical?: THREE.MeshPhysicalMaterial;
+    depth?: THREE.MeshDepthMaterial;
   }>();
   private skyMap?: THREE.DataTexture;
   private readonly mappedSun = new THREE.Vector3();
@@ -643,6 +646,12 @@ export class FurShaderSystem {
   private readonly moonLight = new THREE.DirectionalLight(0xe3eafa);
   private readonly portraitRim = new THREE.DirectionalLight();
   private readonly portraitLights = new THREE.Group();
+  private readonly celestialRig = new THREE.Group();
+
+  public followShadowCenter(root: THREE.Vector3): void {
+    this.celestialRig.position.copy(root);
+    this.celestialRig.position.y += 1;
+  }
   private reflectionIntensity = 1.55;
   private physicalEnabled = false;
   private readonly detailTiles = new FurDetailTiles();
@@ -703,7 +712,11 @@ export class FurShaderSystem {
         const pair = this.variants.get(object.material);
         if (enabled && pair) pair.source = object;
         const replacement = replacements.get(object.material);
-        if (replacement) object.material = replacement;
+        if (replacement) {
+          object.material = replacement;
+          object.castShadow = object.receiveShadow = enabled;
+          object.customDepthMaterial = enabled ? pair?.depth : undefined;
+        }
       }
     });
     this.physicalEnabled = enabled;
@@ -735,10 +748,13 @@ export class FurShaderSystem {
     this.setPhysical(scene, false);
     for (const pair of this.variants.values()) {
       pair.physical?.dispose();
+      pair.depth?.dispose();
       pair.baseColor?.dispose();
     }
     this.variants.clear();
     this.skyMap?.dispose();
+    this.sunLight.shadow.dispose();
+    this.moonLight.shadow.dispose();
     if (this.fiberMaps) Object.values(this.fiberMaps).forEach(texture => texture.dispose());
   }
 
@@ -746,7 +762,19 @@ export class FurShaderSystem {
     this.sunLight.name = 'Portrait sun';
     this.moonLight.name = 'Portrait moon';
     this.portraitRim.name = 'Portrait rim';
-    this.portraitLights.add(this.sunLight, this.moonLight, this.portraitRim);
+    this.celestialRig.scale.setScalar(6);
+    for (const light of [this.sunLight, this.moonLight]) {
+      this.celestialRig.add(light, light.target);
+      const shadow = light.shadow;
+      shadow.mapSize.set(1024, 1024);
+      Object.assign(shadow.camera, { left: -shadowHalfWidth, right: shadowHalfWidth,
+        top: shadowHalfWidth, bottom: -shadowHalfWidth, near: shadowNear, far: shadowFar });
+      shadow.camera.updateProjectionMatrix();
+      shadow.camera.layers.enableAll();
+      shadow.normalBias = 0.008;
+      shadow.bias = -0.0002;
+    }
+    this.portraitLights.add(this.celestialRig, this.portraitRim);
     this.uniforms = {
       uDaylightTint: { value: new THREE.Color(0xffffff) },
       uSunDirection: { value: this.sunLight.position },
@@ -1321,7 +1349,17 @@ export class FurShaderSystem {
       fragmentShader,
       defines,
     });
+    // Reuse the visible coat's bend, head rotation and paw indentation in its depth pass.
+    const depth = part === 'CAT_BODY' ? new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }) : undefined;
+    if (depth) {
+      depth.onBeforeCompile = shader => {
+        Object.assign(shader.uniforms, this.uniforms);
+        shader.vertexShader = '#define CAT_BODY 1\n' + vertexInputs + shader.vertexShader.replace(
+          '#include <begin_vertex>', 'vec3 transformed = position; vec3 furNormal = normal; deformFur(transformed, furNormal);');
+      };
+    }
     this.variants.set(classic, {
+      depth,
       createBaseColor: normal => new FurBaseColorMap(part, defines, furPattern, this.uniforms, normal),
       create: (envMap, baseColor) => {
         const maps = this.fiberMaps!;
@@ -1338,6 +1376,7 @@ export class FurShaderSystem {
         material.normalScale.setScalar(0.48);
         material.defines = { ...material.defines, ...defines };
         material.onBeforeCompile = (shader) => {
+          shader.fragmentShader = contactSoftShadows(shader.fragmentShader);
           Object.assign(shader.uniforms, this.uniforms);
           const layeredCoat = 'uniform float uLayeredCoat;\n';
           const bodyGroom = `
@@ -1518,6 +1557,8 @@ export class FurShaderSystem {
     if (!Number.isFinite(this.exposureEV) || sky) this.exposureEV = this.targetEV;
     this.sunLux = sources.sun ? sun : 0;
     this.moonLux = sources.moon ? moon : 0;
+    this.sunLight.castShadow = sources.selfShadow !== false && this.sunLux > 0;
+    this.moonLight.castShadow = sources.selfShadow !== false && this.moonLux > 0;
     this.skyLux = sources.environment ? skyHorizontal : 0;
     this.sunLight.color.setRGB(1, 0.52 + 0.46 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30),
       0.26 + 0.68 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30));

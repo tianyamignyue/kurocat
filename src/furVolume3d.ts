@@ -151,6 +151,7 @@ export class FurDetail {
     this.strips = this.makeStrips();
     this.fins = new THREE.Mesh(this.strips.geo, this.material(true));
     this.fins.name = 'Fur fins';
+    this.fins.receiveShadow = true;
     this.fins.renderOrder = body.renderOrder + 0.3;
     this.fins.layers.mask = body.layers.mask;
     this.fins.frustumCulled = false;
@@ -172,6 +173,7 @@ export class FurDetail {
     if (mode === 'shells' && !this.shells) {
       const mesh = new THREE.InstancedMesh(this.shellGeometry(), this.material(false), 2);
       mesh.name = 'Fur shells';
+      mesh.receiveShadow = true;
       mesh.renderOrder = this.body.renderOrder + 0.1;
       mesh.layers.mask = this.body.layers.mask;
       mesh.frustumCulled = false;

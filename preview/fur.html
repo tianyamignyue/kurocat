@@ -49,6 +49,7 @@
             <label><input id="moon-light" type="checkbox" checked>月光</label>
             <label><input id="rim-light" type="checkbox">轮廓光</label>
             <label><input id="environment-light" type="checkbox" checked>环境光</label>
+            <label><input id="self-shadow" type="checkbox" checked>投影与自阴影</label>
           </fieldset>
           <span id="classic-light-note" hidden>经典 3D 使用内置着色</span>
         </div>
@@ -123,6 +124,7 @@
           sky, lightMinute: Number(clock.value),
           lights: { sun: document.querySelector('#sun-light').checked, moon: document.querySelector('#moon-light').checked,
             rim: document.querySelector('#rim-light').checked,
+            selfShadow: document.querySelector('#self-shadow').checked,
             environment: document.querySelector('#environment-light').checked },
           breed: breed.value, detail, azimuth: Number(angle.value), paused }, location.origin);
       }
@@ -132,7 +134,8 @@
       displayClock();
       setInterval(() => { if (localTime.checked) update(); }, 15000);
       window.addEventListener('message', event => {
-        if (event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.type !== 'fur-comparison-ready') return;
+        if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+        if (event.data?.type !== 'fur-comparison-ready') return;
         const selected = breed.value;
         breed.replaceChildren(...event.data.breeds.map(cat => new Option(cat.name, cat.id)));
         breed.value = selected;

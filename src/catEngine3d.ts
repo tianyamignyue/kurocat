@@ -5,6 +5,7 @@ import { DeskPawReach3D, deskPawReach } from './deskPawReach3d';
 import { PAW_IK_PROFILES } from './pawIkProfiles';
 import { TailKeyIk } from './tailKeyIk';
 import * as THREE from 'three';
+import { contactSoftShadows } from './contactSoftShadows';
 import {
   resolveCatContour,
   type CatContourResolved,
@@ -429,24 +430,28 @@ function getFxTexture(
   return tex;
 }
 
-function makeSoftShadowTex(): THREE.CanvasTexture {
-  const key = 'shadow:cat';
-  const hit = spriteTexCache.get(key);
-  if (hit) return hit.tex;
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const g = c.getContext('2d')!;
-  const grad = g.createRadialGradient(128, 128, 28, 128, 128, 122);
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0.50)');
-  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.22)');
-  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  spriteTexCache.set(key, { tex, aspect: 1 });
-  return tex;
+// Sweep a quarter-circle between the floor and wall, with continuous normals at both tangents.
+function makeCyclorama(): THREE.BufferGeometry {
+  const radius = 0.55, back = -1.65, floor = -0.012;
+  const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+  function row(z: number, y: number, ny: number, nz: number): void {
+    const i = positions.length / 3;
+    positions.push(-12, y, z, 12, y, z);
+    normals.push(0, ny, nz, 0, ny, nz);
+    if (i) indices.push(i - 2, i - 1, i, i - 1, i + 1, i);
+  }
+  row(12, floor, 1, 0);
+  for (let i = 0; i <= 16; i++) {
+    const angle = i * Math.PI / 32;
+    row(back + radius * (1 - Math.sin(angle)), floor + radius * (1 - Math.cos(angle)),
+      Math.cos(angle), Math.sin(angle));
+  }
+  row(back, 12, 0, 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  return geometry;
 }
 
 function makeBlushTexture(): THREE.CanvasTexture {
@@ -1336,7 +1341,7 @@ export class KuroCatEngine3D {
   private readonly yawnGroup = new THREE.Group();
   private readonly yowlGroup = new THREE.Group();
   private readonly lickTongueMesh!: THREE.Mesh;
-  private readonly catShadow!: THREE.Mesh;
+  private readonly backdrop: THREE.Mesh<THREE.BufferGeometry, THREE.ShadowMaterial>;
   private readonly hindPaws: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; baseZ: number }> = [];
   private readonly tailHitMeshes: THREE.Object3D[] = [];
 
@@ -1837,19 +1842,15 @@ export class KuroCatEngine3D {
     this.catRoot.scale.setScalar(CAT_ROOT_SCALE);
     this.scene.add(this.catRoot);
 
-    // Soft studio contact shadow underneath the plush sitting body
-    this.catShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.15, 1.75),
-      new THREE.MeshBasicMaterial({
-        map: makeSoftShadowTex(),
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.78,
-      }),
-    );
-    this.catShadow.rotation.x = -Math.PI / 2;
-    this.catShadow.position.set(0, 0.003, 0.02);
-    this.catRoot.add(this.catShadow);
+    this.backdrop = new THREE.Mesh(makeCyclorama(), new THREE.ShadowMaterial({ opacity: 0.28, depthWrite: false }));
+    this.backdrop.renderOrder = -1;
+    this.backdrop.name = 'Studio cyclorama';
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
+    this.backdrop.material.onBeforeCompile = shader => {
+      shader.fragmentShader = contactSoftShadows(shader.fragmentShader);
+    };
+    this.backdrop.receiveShadow = true;
+    this.scene.add(this.backdrop);
 
     // Exact measured KuroCat BODY_SLICES (forehead 49 -> cheeks 60 -> plush neck 52 -> chest 62 -> belly 70 -> thighs 73 -> base 46)
     const bodyCurve = new THREE.CatmullRomCurve3(
@@ -3175,6 +3176,7 @@ export class KuroCatEngine3D {
   }
 
   private syncDaylight(): void {
+    this.furSystem.followShadowCenter(this.catRoot.position);
     const now = Date.now();
     const minute = Math.floor(now / 60000);
     if (minute === this.lastLightClockMinute) {
@@ -3618,6 +3620,8 @@ export class KuroCatEngine3D {
   }
 
   public setRenderStyle(style: RenderStyle3D, physicalFur = false, detail: FurDetailMode = 'base'): void {
+    this.backdrop.material.visible = physicalFur && style === '3d';
+    this.renderer.shadowMap.enabled = physicalFur && style === '3d';
     if (this.furSystem.setPhysical(this.scene, physicalFur && style === '3d')) this.wakeRendering();
     if (this.furSystem.setDetail(this.scene, physicalFur && style === '3d' ? detail : 'base')) this.wakeRendering();
     if (this.renderStyle === style) return;
@@ -4175,10 +4179,10 @@ export class KuroCatEngine3D {
     if (this.disposed) return;
     if (this.chromaKeyBg) {
       this.renderer.setClearColor(new THREE.Color(this.chromaKeyBg), 1);
-      this.catShadow.visible = false;
+      this.backdrop.visible = false;
     } else {
       this.renderer.setClearColor(0x000000, 0);
-      this.catShadow.visible = clamp(this.peekAmt, 0, 1) < 0.35;
+      this.backdrop.visible = clamp(this.peekAmt, 0, 1) < 0.35;
     }
     this.syncDeskFloorShadows();
   }
@@ -6231,7 +6235,7 @@ export class KuroCatEngine3D {
           film.player.mesh.visible = true;
         }
         this.desk.update(dt, this.leftMouseDown, this.rightMouseDown, this.sDeskHop.step(0, dt), 0, false);
-        this.catShadow.visible = false;
+        this.backdrop.visible = false;
         this.updateTransientFx(dt, t);
         catAudio.setPurrIntensity(0);
         // A contact frame must already have reached the renderer before the call starts.
@@ -6584,7 +6588,7 @@ export class KuroCatEngine3D {
     this.desk.update(dt, this.leftMouseDown, this.rightMouseDown, deskHopY, this.privacyClose, mousing);
     this.desk.deskGroup.position.y = -peek * 1.65;
     this.desk.deskGroup.visible = peek < 0.85;
-    this.catShadow.visible = this.chromaKeyBg === null && peek < 0.35;
+    this.backdrop.visible = this.chromaKeyBg === null && peek < 0.35;
 
     // 4) Spine lean, hunch, squash & breathing on continuous one-piece body (+ scruff lift & pendulum!)
     const typingActive = t - this.lastKey < 0.65 || this.paws.L.down || this.paws.R.down;
