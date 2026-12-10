@@ -1,3 +1,4 @@
+import { withPartPaint } from './petPartMaterials';
 import { PointingAction, type PawGesture, type PointingPriority, type PointTargetSource } from './pointingAction';
 import { PawForeground } from './pawForeground';
 import { PawIkCurve } from './pawIk3d';
@@ -481,45 +482,7 @@ function makeBlushTexture(): THREE.CanvasTexture {
  * - Zero-seam slanted grumpy upper eyelid clip revealing real 3D shaded fur/mask underneath
  * - Strict inside-iris pupil clipping & real 3D depthTest occlusion when orbiting behind the cat
  */
-function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    extensions: { derivatives: true } as unknown as THREE.ShaderMaterialParameters['extensions'],
-    uniforms: {
-      uSide: { value: side },
-      uDaylightTint: daylightTint,
-      uScale: { value: new THREE.Vector2(0.156 / EYE_MAX_RX, 0.136 / EYE_MAX_RY) },
-      uTilt: { value: side * -0.09 },
-      uEyeTop: { value: new THREE.Color('#d7f346') },
-      uEyeBottom: { value: new THREE.Color('#bde62c') },
-      uPupilCol: { value: new THREE.Color('#0c0d0f') },
-      uLashCol: { value: new THREE.Color('#0b0c10') },
-      uPupilCenter: { value: new THREE.Vector2(0, 0) },
-      uPupilRad: { value: new THREE.Vector2(0.43, 0.67) },
-      uPupilShape: { value: 0 },
-      uCross: { value: 0 },
-      uRestSquint: { value: 0 },
-      uCurious: { value: 0 },
-      uDizzy: { value: 0 },
-      uDizzyPhase: { value: 0 },
-      uShineAmt: { value: 0 },
-      uIs3D: { value: 1 },
-      uLimbalAmt: { value: 0.28 },
-    },
-    transparent: true,
-    depthTest: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    side: THREE.FrontSide,
-    vertexShader: `
-      varying vec2 vEye;
-      void main() {
-        vEye = uv * 2.0 - 1.0;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
+const eyePaint = `
       #if __VERSION__ >= 300 || defined(GL_OES_standard_derivatives)
         #define EYE_FWIDTH(x) fwidth(x)
       #else
@@ -541,12 +504,9 @@ function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): TH
       uniform float uDizzy;
       uniform float uDizzyPhase;
       uniform float uShineAmt;
-      uniform float uIs3D;
       uniform float uLimbalAmt;
-      uniform vec3 uDaylightTint;
-      varying vec2 vEye;
 
-      void main() {
+      vec4 paintEye(vec2 vEye, float sculpt) {
         // Apply KuroCat's subtle cheeky outward eye tilt
         float ct = cos(uTilt);
         float st = sin(uTilt);
@@ -578,7 +538,7 @@ function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): TH
         // Luminous glass-cabochon iris gradient
         float ty = clamp(0.5 - p.y * 0.5, 0.0, 1.0);
         vec3 col = mix(uEyeTop, uEyeBottom, ty);
-        if (uIs3D > 0.5) {
+        if (sculpt > 0.5) {
           col *= mix(1.0, 0.88, smoothstep(0.26, 0.94, p.y));
           float crescent = smoothstep(0.08, 0.85, -p.y) * (1.0 - smoothstep(0.68, 0.94, r));
           col = mix(col, min(col * 1.18 + vec3(0.04), vec3(1.0)), crescent * 0.36);
@@ -655,11 +615,59 @@ function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): TH
 
         float alpha = outerMask * lidAlpha;
         if (alpha < 0.008) discard;
-        gl_FragColor = vec4(col * mix(vec3(1.0), uDaylightTint, 0.48), alpha);
+        return vec4(col, alpha);
+      }`;
+
+function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): THREE.ShaderMaterial {
+  return withPartPaint(new THREE.ShaderMaterial({
+    extensions: { derivatives: true } as unknown as THREE.ShaderMaterialParameters['extensions'],
+    uniforms: {
+      uSide: { value: side },
+      uDaylightTint: daylightTint,
+      uScale: { value: new THREE.Vector2(0.156 / EYE_MAX_RX, 0.136 / EYE_MAX_RY) },
+      uTilt: { value: side * -0.09 },
+      uEyeTop: { value: new THREE.Color('#d7f346') },
+      uEyeBottom: { value: new THREE.Color('#bde62c') },
+      uPupilCol: { value: new THREE.Color('#0c0d0f') },
+      uLashCol: { value: new THREE.Color('#0b0c10') },
+      uPupilCenter: { value: new THREE.Vector2(0, 0) },
+      uPupilRad: { value: new THREE.Vector2(0.43, 0.67) },
+      uPupilShape: { value: 0 },
+      uCross: { value: 0 },
+      uRestSquint: { value: 0 },
+      uCurious: { value: 0 },
+      uDizzy: { value: 0 },
+      uDizzyPhase: { value: 0 },
+      uShineAmt: { value: 0 },
+      uIs3D: { value: 1 },
+      uLimbalAmt: { value: 0.28 },
+    },
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    side: THREE.FrontSide,
+    vertexShader: `
+      varying vec2 vEye;
+      void main() {
+        vEye = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      ${eyePaint}
+      uniform vec3 uDaylightTint;
+      uniform float uIs3D;
+      varying vec2 vEye;
+      void main() {
+        vec4 eye = paintEye(vEye, uIs3D);
+        gl_FragColor = vec4(eye.rgb * mix(vec3(1.0), uDaylightTint, 0.48), eye.a);
         #include <colorspace_fragment>
       }
     `,
-  });
+  }), { key: 'eye', glsl: eyePaint, sample: 'paintEye(partUv * 2.0 - 1.0, 0.0)', masked: true });
 }
 
 /**
@@ -1952,6 +1960,8 @@ export class KuroCatEngine3D {
     this.collarR = this.radiusAtY(this.collarY);
     this.collarMat = new THREE.MeshBasicMaterial({ color: '#d9483b' });
     const bellMat = new THREE.MeshBasicMaterial({ color: '#edb938' });
+    bellMat.userData.metalness = 0.8;
+    bellMat.userData.roughness = 0.32;
     const band = createCleanLimb(this.collarGroup, {
       segments: 38,
       radial: 8,
@@ -2096,6 +2106,7 @@ export class KuroCatEngine3D {
     // 8) Delicate 3D Nose, Sculpted Mouth & Optional Blep Tongue
     {
       const NY = -0.042;
+      this.noseMat.userData.roughness = 0.48;
       this.noseMesh = new THREE.Mesh(this.buildNoseGeometry('cat', 1.0), this.noseMat);
       this.noseMesh.position.set(0, NY, this.surfaceZ(0, NY) + 0.024);
       this.noseMesh.renderOrder = 12;
@@ -2327,9 +2338,12 @@ export class KuroCatEngine3D {
    * - Luminous KuroCat-lime / cyan-RGB breathing LED rings + curved boom microphone
    */
   private buildGamingHeadset(): void {
+    this.headsetLedMat.userData.emissiveIntensity = 0.22;
+    this.headsetMicLedMat.userData.emissiveIntensity = 0.22;
     const shellMat = createHeadsetMaterial('#242934', 0.28, 0.28, '#8da4c9');
     const padMat = createHeadsetMaterial('#384050', 0.12, 0.16, '#7f8da6');
     const metalMat = createHeadsetMaterial('#a2afc4', 0.58, 0.34, '#e6f0ff');
+    metalMat.userData.metalness = 0.75;
     const boomMat = createHeadsetMaterial('#202530', 0.20, 0.20, '#7889a6');
     this.headsetShaderMats.push(shellMat, padMat, metalMat, boomMat);
 
@@ -3378,6 +3392,7 @@ export class KuroCatEngine3D {
     this.cancelHandover();
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.stop();
+    this.setPartRendering(false);
     this.nameTag3d.dispose();
     this.desk.dispose();
     this.furSystem.dispose(this.scene);
@@ -3659,13 +3674,22 @@ export class KuroCatEngine3D {
     this.wakeRendering();
   }
 
+  private setPartRendering(enabled: boolean): void {
+    for (const root of [this.headMount, this.collarGroup, this.nameTag3d.collarTagRoot, this.treatGroup]) {
+      this.furSystem.setPartRendering(root, enabled);
+    }
+  }
+
   public setRenderStyle(style: RenderStyle3D, physicalFur = false, detail: FurDetailMode = 'base'): void {
     const pbr = physicalFur && style === '3d';
     this.renderer.toneMapping = pbr ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     this.backdrop.material.visible = pbr;
     this.renderer.shadowMap.enabled = pbr;
     const changed = this.furSystem.setPhysical(this.scene, pbr);
-    if (changed) this.wakeRendering();
+    if (changed) {
+      this.setPartRendering(pbr);
+      this.wakeRendering();
+    }
     const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base');
     if (detailChanged) this.wakeRendering();
     if ((changed || detailChanged) && this.renderer.shadowMap.enabled) this.scheduleShadowWarmup();
@@ -4015,6 +4039,7 @@ export class KuroCatEngine3D {
 
   public setNameTag(config: Partial<CatNameTagConfig>): void {
     this.nameTag3d.setConfig(config);
+    this.furSystem.setPartRendering(this.nameTag3d.collarTagRoot);
     if (this.nameTag3d.isCollarTagActive()) {
       this.collarGroup.visible = false;
     } else {
@@ -5453,6 +5478,7 @@ export class KuroCatEngine3D {
       crown.position.set(...WEARABLE_CROWN_CALIBRATION.position);
       crown.rotation.set(...WEARABLE_CROWN_CALIBRATION.rotation);
       this.headMount.add(crown);
+      this.furSystem.setPartRendering(crown);
       this.crownGroup = crown;
     }
     if (this.crownGroup) {
@@ -5596,6 +5622,7 @@ export class KuroCatEngine3D {
     this.treatBodyMat = createTexturedTreatMaterial(pouchTex, 0.22, 0.16, spec.pouchBase, 34.0);
     this.treatPureeMat = createTexturedTreatMaterial(pureeTex, 0.30, 0.18, spec.pureeHighlight, 22.0);
     const foilMat = createHeadsetMaterial('#d5dce5', 0.44, 0.22, '#f5f8fc');
+    foilMat.userData.metalness = 0.7;
     const foilInnerMat = createHeadsetMaterial('#695446', 0.08, 0.05, '#8a705d');
     const crimpMat = createTexturedTreatMaterial(crimpTex, 0.48, 0.24, '#eef3f9', 26.0);
     const is3dVal = this.renderStyle === '3d' ? 1.0 : 0.0;
@@ -5734,6 +5761,7 @@ export class KuroCatEngine3D {
     this.applyTreatFlavorMaterials();
     this.treatGroup.visible = false;
     this.scene.add(this.treatGroup);
+    this.furSystem.setPartRendering(this.treatGroup);
   }
 
   private applyTreatFlavorMaterials(): void {

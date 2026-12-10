@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PetPartMaterials } from './petPartMaterials';
 import { contactSoftShadows, shadowFar, shadowHalfWidth, shadowNear } from './contactSoftShadows';
 import { Body, Equator, Horizon, Illumination, Observer } from 'astronomy-engine';
 import { FurBaseColorMap } from './furBaseColorMap';
@@ -611,6 +612,11 @@ function makeShortFurMaps() {
  * continuous one-piece mochi-pear silhouette & soft designer-vinyl studio lighting (NO KeyCat white sticker rim!).
  */
 export class FurShaderSystem {
+  private readonly partMaterials = new PetPartMaterials();
+
+  public setPartRendering(root: THREE.Object3D, enabled = this.physicalEnabled): void {
+    this.partMaterials.setRendering(root, enabled, this.skyMap, this.reflectionIntensity);
+  }
   public readonly uniforms: Record<string, THREE.IUniform>;
   private readonly variants = new Map<THREE.ShaderMaterial, {
     create: (env: THREE.Texture, baseColor: THREE.Texture) => THREE.MeshPhysicalMaterial;
@@ -747,6 +753,7 @@ export class FurShaderSystem {
   }
 
   public dispose(scene: THREE.Scene): void {
+    this.partMaterials.dispose();
     for (const detail of this.details.values()) detail.dispose();
     this.details.clear();
     this.detailTiles.dispose();
@@ -1619,6 +1626,7 @@ export class FurShaderSystem {
     (this.uniforms.uCelestialWeights.value as THREE.Vector2).set(
       this.sunLight.intensity / 2.8, this.moonLight.intensity / 2.8);
     this.reflectionIntensity = this.skyLux * gain;
+    if (this.skyMap) this.partMaterials.setEnvironment(this.skyMap, this.reflectionIntensity);
     this.desktopSkyLight.value.copy(this.diffuseSky).multiplyScalar(this.reflectionIntensity);
     for (const detail of this.details.values()) detail.setEnvironmentIntensity(this.reflectionIntensity);
     for (const pair of this.variants.values()) {

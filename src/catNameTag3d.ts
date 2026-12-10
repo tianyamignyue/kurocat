@@ -1,3 +1,4 @@
+import { withPartPaint } from './petPartMaterials';
 import * as THREE from 'three';
 import {
   buildFishTagBackCanvas,
@@ -65,8 +66,9 @@ function createStudioMetalMat(
   specStrength: number,
   rimStrength: number,
   specPower = 32,
+  metalness = 0.75,
 ): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     uniforms: {
       uBase: { value: new THREE.Color(baseHex) },
       uRim: { value: new THREE.Color(rimHex) },
@@ -113,7 +115,42 @@ function createStudioMetalMat(
       }
     `,
   });
+  material.userData.metalness = metalness;
+  return material;
 }
+
+const tagPaint = `
+      uniform sampler2D uMap;
+      uniform vec3 uRim;
+      uniform float uSpec;
+      uniform float uSpecPow;
+      uniform float uRimAmt;
+      uniform float uDarkFace;
+      uniform float uGlint;
+      uniform float uHover;
+      vec4 paintTag(vec2 vUv, vec3 vNormalV, vec3 vViewPos, float sculpt) {
+        vec3 baseCol = texture2D(uMap, vUv, -0.75).rgb;
+        float lum = dot(baseCol, vec3(0.299, 0.587, 0.114));
+        float plateMask = uDarkFace < 0.5 ? smoothstep(0.16, 0.44, lum) : (1.0 - smoothstep(0.55, 0.82, lum));
+        vec3 col = baseCol;
+        if (sculpt > 0.5) {
+          vec3 N = normalize(vNormalV);
+          vec3 V = normalize(vViewPos);
+          vec3 L = normalize(vec3(-0.32, 0.74, 0.58));
+          float ndl = dot(N, L);
+          float wrap = clamp(ndl * 0.28 + 0.78, 0.68, 1.08);
+          col = baseCol * mix(1.0, mix(0.88, 1.08, wrap), plateMask);
+          vec3 H = normalize(L + V);
+          float spec = pow(max(dot(N, H), 0.0), uSpecPow) * uSpec * 0.42 * plateMask;
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 2.8) * uRimAmt * 0.36 * plateMask;
+          col += vec3(spec) + uRim * fres;
+        }
+        float diag = vUv.x * 0.85 + vUv.y * 0.45;
+        float band = exp(-pow((diag - uGlint) * 7.2, 2.0));
+        col += vec3(1.0, 0.96, 0.84) * band * 0.42 * plateMask;
+        col += vec3(0.04, 0.036, 0.025) * uHover * plateMask;
+        return vec4(col, 1.0);
+      }`;
 
 function createStudioTagFaceMat(
   tex: THREE.CanvasTexture,
@@ -123,7 +160,7 @@ function createStudioTagFaceMat(
   specPower = 34,
   isDarkFace = false,
 ): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return withPartPaint(new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: tex },
       uRim: { value: new THREE.Color(rimHex) },
@@ -151,44 +188,17 @@ function createStudioTagFaceMat(
       }
     `,
     fragmentShader: `
-      uniform sampler2D uMap;
-      uniform vec3 uRim;
-      uniform float uSpec;
-      uniform float uSpecPow;
-      uniform float uRimAmt;
-      uniform float uDarkFace;
-      uniform float uGlint;
-      uniform float uHover;
+      ${tagPaint}
       uniform float uIs3D;
+      varying vec2 vUv;
       varying vec3 vNormalV;
       varying vec3 vViewPos;
-      varying vec2 vUv;
       void main() {
-        vec3 baseCol = texture2D(uMap, vUv, -0.75).rgb;
-        float lum = dot(baseCol, vec3(0.299, 0.587, 0.114));
-        float plateMask = uDarkFace < 0.5 ? smoothstep(0.16, 0.44, lum) : (1.0 - smoothstep(0.55, 0.82, lum));
-        vec3 col = baseCol;
-        if (uIs3D > 0.5) {
-          vec3 N = normalize(vNormalV);
-          vec3 V = normalize(vViewPos);
-          vec3 L = normalize(vec3(-0.32, 0.74, 0.58));
-          float ndl = dot(N, L);
-          float wrap = clamp(ndl * 0.28 + 0.78, 0.68, 1.08);
-          col = baseCol * mix(1.0, mix(0.88, 1.08, wrap), plateMask);
-          vec3 H = normalize(L + V);
-          float spec = pow(max(dot(N, H), 0.0), uSpecPow) * uSpec * 0.42 * plateMask;
-          float fres = pow(1.0 - max(dot(N, V), 0.0), 2.8) * uRimAmt * 0.36 * plateMask;
-          col += vec3(spec) + uRim * fres;
-        }
-        float diag = vUv.x * 0.85 + vUv.y * 0.45;
-        float band = exp(-pow((diag - uGlint) * 7.2, 2.0));
-        col += vec3(1.0, 0.96, 0.84) * band * 0.42 * plateMask;
-        col += vec3(0.04, 0.036, 0.025) * uHover * plateMask;
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = paintTag(vUv, vNormalV, vViewPos, uIs3D);
         #include <colorspace_fragment>
       }
     `,
-  });
+  }), { key: 'name-tag', glsl: tagPaint, sample: 'paintTag(partUv, vec3(0.0), vec3(0.0), 0.0)' });
 }
 
 /**
@@ -366,7 +376,7 @@ export class CatNameTag3D {
       inst.renderOrder = 4;
       this.strapGroup.add(inst);
     } else {
-      const strapMat = createStudioMetalMat(strapSpec.color, '#e6edf8', 0.16, 0.20, 22);
+      const strapMat = createStudioMetalMat(strapSpec.color, '#e6edf8', 0.16, 0.20, 22, 0);
       strapMat.uniforms.uIs3D.value = this.is3D ? 1 : 0;
       this.strapMat = strapMat;
       this.strapDisposables.push(strapMat);
