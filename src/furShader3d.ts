@@ -496,19 +496,22 @@ function makeSkyMap(sun: THREE.Vector3): THREE.DataTexture {
   const pixels = new Uint8Array(width * height * 4);
   const dusk = 1 - THREE.MathUtils.smoothstep(Math.abs(sun.y), 0.04, 0.5);
   const illuminated = THREE.MathUtils.smoothstep(sun.y, -0.31, -0.04);
+  const goldenHour = dusk * illuminated;
   for (let y = 0; y < height; y++) {
     const lat = Math.PI * ((y + 0.5) / height - 0.5);
     const up = Math.sin(lat);
     const horizon = Math.exp(-5 * Math.abs(up));
+    // Warm ground bounce and a broad apricot horizon, with cooler sky overhead.
+    const warmth = goldenHour * (up < 0 ? 1 : 1 - 0.45 * up);
     for (let x = 0; x < width; x++) {
       const lon = 2 * Math.PI * ((x + 0.5) / width - 0.5);
       const towardSun = Math.max(0, Math.cos(lat) * (Math.cos(lon) * sun.x + Math.sin(lon) * sun.z) + up * sun.y);
       const glow = illuminated * towardSun ** 4 * horizon;
       const sky = up < 0 ? 0.08 + 0.18 * horizon : 0.50 + 0.24 * horizon;
       const i = 4 * (y * width + x);
-      pixels[i] = 255 * Math.min(1, sky * 0.52 + glow * (0.22 + dusk * 0.65));
-      pixels[i + 1] = 255 * Math.min(1, sky * 0.72 + glow * 0.24);
-      pixels[i + 2] = 255 * Math.min(1, sky + glow * 0.08);
+      pixels[i] = 255 * Math.min(1, sky * (0.52 + 0.95 * warmth) + glow * (0.22 + dusk * 0.65));
+      pixels[i + 1] = 255 * Math.min(1, sky * (0.72 - 0.06 * warmth) + glow * 0.24);
+      pixels[i + 2] = 255 * Math.min(1, sky * (1 - 0.72 * warmth) + glow * 0.08);
       pixels[i + 3] = 255;
     }
   }
