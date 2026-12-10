@@ -623,6 +623,7 @@ export class FurShaderSystem {
   private skyMap?: THREE.DataTexture;
   private readonly diffuseSky = new THREE.Color();
   public readonly desktopSkyLight = { value: new THREE.Color(0) };
+  public readonly desktopShadowWeights = { value: new THREE.Vector2() };
   private readonly mappedSun = new THREE.Vector3();
   private sunLux = 0;
   public precompileShadowVariant<T>(count: number, compile: () => T): T {
@@ -1570,6 +1571,16 @@ export class FurShaderSystem {
       const threshold = light.castShadow ? 0.005 : 0.01;
       light.castShadow = sources.selfShadow !== false && lux > 0 && lux >= strongest * threshold;
     }
+    // A grazing sun casts an extremely long silhouette. Ease it in over the
+    // first six degrees. Moon shadows also need enough light to stand out in twilight.
+    const { smoothstep } = THREE.MathUtils;
+    const sunWeight = this.sunLight.castShadow ? smoothstep(sunAltitude, 0, 6)
+      * smoothstep(this.sunLux / strongest, 0.01, 0.1) : 0;
+    const moonWeight = this.moonLight.castShadow ? smoothstep(moonAltitude, 0, 6)
+      * smoothstep(this.moonLux, 0.005, 0.025)
+      * smoothstep(this.moonLux / Math.max(strongest, scatteredSun), 0.01, 0.1) : 0;
+    // Three packs shadow casters first, preserving sun-before-moon order when both cast.
+    this.desktopShadowWeights.value.set(this.sunLight.castShadow ? sunWeight : moonWeight, moonWeight);
     // Keep a diffuse twilight floor and scale the bounce with the incident key.
     // The preview can isolate this contribution by hiding the direct lights.
     this.skyLux = sources.environment ? 0.20 * skyHorizontal + 0.28 * sun + 0.22 * moon : 0;

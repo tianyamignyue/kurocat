@@ -69,14 +69,20 @@ export function contactSoftShadows(fragment: string): string {
 }
 
 // Shadow geometry controls opacity. The light reaching the desktop supplies the tint.
-export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color>): THREE.ShadowMaterial {
+export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color>,
+  shadowWeights: THREE.IUniform<THREE.Vector2>): THREE.ShadowMaterial {
   const material = new THREE.ShadowMaterial({ depthWrite: false });
   material.onBeforeCompile = shader => {
     shader.uniforms.desktopSkyLight = skyLight;
+    shader.uniforms.desktopShadowWeights = shadowWeights;
     shader.vertexShader = 'varying vec3 desktopNormal;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\n desktopNormal = normalMatrix * normal;');
     shader.fragmentShader = contactSoftShadows(shader.fragmentShader)
-      .replace('#include <shadowmask_pars_fragment>', 'uniform vec3 desktopSkyLight;\nvarying vec3 desktopNormal;')
+      .replace('#include <shadowmask_pars_fragment>', `
+        uniform vec3 desktopSkyLight;
+        uniform vec2 desktopShadowWeights;
+        varying vec3 desktopNormal;
+      `)
       .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `
         vec3 incident = desktopSkyLight;
         vec3 blocked = vec3(0.0);
@@ -91,7 +97,7 @@ export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color
               DirectionalLightShadow s = directionalLightShadows[ i ];
               float visibility = studioVisibility(directionalShadowMap[ i ], s.shadowMapSize,
                 s.shadowBias, vDirectionalShadowCoord[ i ]);
-              float occlusion = 1.0 - visibility;
+              float occlusion = (1.0 - visibility) * desktopShadowWeights[ UNROLLED_LOOP_INDEX ];
               alpha = max(alpha, occlusion);
               blocked += light * occlusion;
             #endif

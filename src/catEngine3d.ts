@@ -1296,7 +1296,7 @@ export class KuroCatEngine3D {
   private previewLightMinute: number | null = null;
   private previewLightSources?: FurLightSources;
   private previewSky?: PreviewSky;
-  private lastLightClockMinute = -1;
+  private lastLightTimestamp = -1;
   private shadowWarmupVersion = 0;
 
   private readonly catRoot = new THREE.Group();
@@ -1884,7 +1884,8 @@ export class KuroCatEngine3D {
     this.catRoot.scale.setScalar(CAT_ROOT_SCALE);
     this.scene.add(this.catRoot);
 
-    this.backdrop = new THREE.Mesh(makeCyclorama(), createDesktopShadowMaterial(this.furSystem.desktopSkyLight));
+    this.backdrop = new THREE.Mesh(makeCyclorama(), createDesktopShadowMaterial(
+      this.furSystem.desktopSkyLight, this.furSystem.desktopShadowWeights));
     this.backdrop.renderOrder = -1;
     this.backdrop.name = 'Studio cyclorama';
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
@@ -3210,19 +3211,19 @@ export class KuroCatEngine3D {
     this.previewLightSources = sources;
     this.previewLightMinute = minute !== null && Number.isFinite(minute)
       ? Math.max(0, Math.min(1439, Math.floor(minute))) : null;
-    this.lastLightClockMinute = -1;
+    this.lastLightTimestamp = -1;
     this.syncDaylight();
   }
 
   private syncDaylight(): void {
     this.furSystem.followShadowCenter(this.catRoot.position);
-    const now = Date.now();
-    const minute = Math.floor(now / 60000);
-    if (minute === this.lastLightClockMinute) {
+    const interval = this.renderer.shadowMap.enabled && this.previewLightMinute === null ? 5000 : 60000;
+    const timestamp = this.previewSky?.timestamp ?? Math.floor(Date.now() / interval) * interval;
+    if (timestamp === this.lastLightTimestamp) {
       this.furSystem.updateExposure();
     } else {
-      this.lastLightClockMinute = minute;
-      const instant = new Date(this.previewSky?.timestamp ?? minute * 60000);
+      this.lastLightTimestamp = timestamp;
+      const instant = new Date(timestamp);
       if (!this.previewSky && this.previewLightMinute !== null) {
         instant.setHours(Math.floor(this.previewLightMinute / 60), this.previewLightMinute % 60);
       }
