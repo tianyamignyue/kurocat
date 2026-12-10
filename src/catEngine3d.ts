@@ -29,6 +29,8 @@ import {
   FurShaderSystem,
   resolveFurPalette3D,
   type FurPalette3D,
+  type FurLightSources,
+  type PreviewSky,
   type RenderStyle3D,
 } from './furShader3d';
 import {
@@ -474,11 +476,12 @@ function makeBlushTexture(): THREE.CanvasTexture {
  * - Zero-seam slanted grumpy upper eyelid clip revealing real 3D shaded fur/mask underneath
  * - Strict inside-iris pupil clipping & real 3D depthTest occlusion when orbiting behind the cat
  */
-function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
+function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     extensions: { derivatives: true } as unknown as THREE.ShaderMaterialParameters['extensions'],
     uniforms: {
       uSide: { value: side },
+      uDaylightTint: daylightTint,
       uScale: { value: new THREE.Vector2(0.156 / EYE_MAX_RX, 0.136 / EYE_MAX_RY) },
       uTilt: { value: side * -0.09 },
       uEyeTop: { value: new THREE.Color('#d7f346') },
@@ -535,6 +538,7 @@ function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
       uniform float uShineAmt;
       uniform float uIs3D;
       uniform float uLimbalAmt;
+      uniform vec3 uDaylightTint;
       varying vec2 vEye;
 
       void main() {
@@ -646,7 +650,7 @@ function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
 
         float alpha = outerMask * lidAlpha;
         if (alpha < 0.008) discard;
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(col * mix(vec3(1.0), uDaylightTint, 0.48), alpha);
         #include <colorspace_fragment>
       }
     `,
@@ -1284,6 +1288,10 @@ export class KuroCatEngine3D {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly desk: KeyboardAndMouse3D;
   private readonly furSystem = new FurShaderSystem();
+  private previewLightMinute: number | null = null;
+  private previewLightSources?: FurLightSources;
+  private previewSky?: PreviewSky;
+  private lastLightClockMinute = -1;
 
   private readonly catRoot = new THREE.Group();
   // Scale around the seated hind toes, about 0.50 local units in front of the root.
@@ -1364,7 +1372,6 @@ export class KuroCatEngine3D {
 
   // Shared materials updated on skin switch
   private readonly pawMat: THREE.ShaderMaterial;
-  private readonly toeMat = new THREE.MeshBasicMaterial({ color: '#343640', depthTest: true });
   private readonly lidArcMat = new THREE.MeshBasicMaterial({
     color: '#d4f044',
     depthTest: true,
@@ -1801,6 +1808,7 @@ export class KuroCatEngine3D {
   private pendingHandoverFrom: CatSkinConfig | null = null;
   private pendingHandoverTarget: CatSkinConfig | null = null;
   private readonly handleContextRestored = (): void => {
+    this.furSystem.invalidateBaseColors();
     this.applyChromaKeyState();
     this.wakeRendering();
   };
@@ -1817,6 +1825,7 @@ export class KuroCatEngine3D {
     this.renderer.setPixelRatio(Math.min(1.25, window.devicePixelRatio || 1));
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.syncDaylight();
 
     this.camera = new THREE.PerspectiveCamera(45, 1.35, 0.1, 100);
     this.desk = new KeyboardAndMouse3D(this.scene);
@@ -1975,7 +1984,7 @@ export class KuroCatEngine3D {
       const ly = 0.105; // headMount local -> world y = 1.665 (exact KuroCat eye line!)
 
       const eyeGeo = this.makeCurvedFacePatchGeo(lx, ly, EYE_MAX_RX, EYE_MAX_RY, 0.024, 20);
-      const eyeMat = createEyeShaderMaterial(s);
+      const eyeMat = createEyeShaderMaterial(s, this.furSystem.uniforms.uDaylightTint);
       const eyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
       eyeMesh.renderOrder = 10;
 
@@ -2189,14 +2198,6 @@ export class KuroCatEngine3D {
     this.tailHitMeshes.push(this.tailLimb.fill.mesh, ...this.tailLimb.caps);
 
     // 10) Sleek Unified KuroCat Arms + Soft Sculpted Plush Paws (tuck neatly onto front belly when idle!)
-    const singleToeGeo = new THREE.PlaneGeometry(0.024, 0.28);
-    singleToeGeo.rotateX(-Math.PI / 2);
-    const mergedToesGeo = mergeStaticGeometries([
-      { geo: singleToeGeo, matrix: new THREE.Matrix4().makeTranslation(-0.28, 0.68, 0.70) },
-      { geo: singleToeGeo, matrix: new THREE.Matrix4().makeTranslation(0.28, 0.68, 0.70) },
-    ]);
-    singleToeGeo.dispose();
-
     for (const s of [-1, 1] as const) {
       const limb = createCleanLimb(this.scene, {
         segments: 16,
@@ -2210,15 +2211,12 @@ export class KuroCatEngine3D {
       });
       const paw = new THREE.Mesh(pawGeo, this.pawMat);
       paw.renderOrder = 20;
-      const toes = new THREE.Mesh(mergedToesGeo, this.toeMat);
-      toes.renderOrder = 21;
-      paw.add(toes);
 
       const tuckArc = new THREE.Mesh();
       tuckArc.visible = false;
-      // An isolated pass preserves self-occlusion of the limb, paw and toes.
+      // An isolated pass preserves self-occlusion of the limb and paw.
       const layer = s < 0 ? 1 : 2;
-      for (const mesh of [limb.fill.mesh, ...limb.caps, paw, toes]) mesh.layers.enable(layer);
+      for (const mesh of [limb.fill.mesh, ...limb.caps, paw]) mesh.layers.enable(layer);
       this.scene.add(paw);
       this.arms.push({
         s,
@@ -3156,11 +3154,37 @@ export class KuroCatEngine3D {
       this.camera.updateProjectionMatrix();
     }
     this.lastCamKey = '';
-    if (g && !this.disposed) this.renderer.render(this.scene, this.camera);
+    if (g && !this.disposed) this.renderSnapshot();
   }
 
   public renderSnapshot(): void {
-    if (!this.disposed && !this.isContextLost()) this.renderer.render(this.scene, this.camera);
+    this.syncDaylight();
+    if (!this.disposed && !this.isContextLost()) {
+      this.furSystem.bakeBaseColors(this.renderer);
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  public setPreviewLighting(minute: number | null, sources: FurLightSources, sky?: PreviewSky): void {
+    this.previewSky = sky;
+    this.previewLightSources = sources;
+    this.previewLightMinute = minute !== null && Number.isFinite(minute)
+      ? Math.max(0, Math.min(1439, Math.floor(minute))) : null;
+    this.lastLightClockMinute = -1;
+    this.syncDaylight();
+  }
+
+  private syncDaylight(): void {
+    const now = Date.now();
+    const minute = Math.floor(now / 60000);
+    if (minute === this.lastLightClockMinute) return;
+    this.lastLightClockMinute = minute;
+    const instant = new Date(this.previewSky?.timestamp ?? minute * 60000);
+    if (!this.previewSky && this.previewLightMinute !== null) {
+      instant.setHours(Math.floor(this.previewLightMinute / 60), this.previewLightMinute % 60);
+    }
+    const localMinute = this.previewLightMinute ?? instant.getHours() * 60 + instant.getMinutes();
+    this.furSystem.setDaylightMinute(localMinute, instant, this.previewLightSources, this.previewSky);
   }
 
   public onDesktopStageCancelled(id: number): void {
@@ -3300,9 +3324,7 @@ export class KuroCatEngine3D {
       // ignore on context loss
     }
     this.releaseCachedResources();
-    if (!this.displaySleeping && !this.isContextLost()) {
-      this.renderer.render(this.scene, this.camera);
-    }
+    if (!this.displaySleeping) this.renderSnapshot();
   }
 
   public dispose(): void {
@@ -3547,7 +3569,6 @@ export class KuroCatEngine3D {
     this.desk.setAccentColors(p.accent, p.accentRight);
     this.desk.setStyle(this.renderStyle);
 
-    this.toeMat.color.set(p.toe);
     this.whiskerMat.color.set(p.whisker);
     this.whiskerMat.opacity = p.whiskerOpacity;
     this.blushMat.color.set(p.blush || '#f4889e');
@@ -4284,6 +4305,8 @@ export class KuroCatEngine3D {
   private foregroundLayer = 0;
 
   private renderPet(): void {
+    this.furSystem.bakeBaseColors(this.renderer);
+    this.syncDaylight();
     if (this.foregroundLayer) {
       const overlay = this.foreground.begin(this.canvas);
       if (overlay) {

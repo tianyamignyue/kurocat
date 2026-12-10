@@ -72,7 +72,7 @@ function makeFins(source: THREE.BufferGeometry, repeats: number, ear = false) {
     rows = uv.count / stride;
   }
   const roots: number[] = [], uvs: number[] = [], indices: number[] = [], along: number[] = [];
-  const earHeights: number[] = [];
+  const fiberUvs: number[] = [];
   const lengths = source.getAttribute('along');
   const first = lathe ? 1 : 0, end = lathe ? rows - 1 : rows;
   const columnStep = lathe && !ear && columns > 20 ? 2 : 1;
@@ -82,9 +82,9 @@ function makeFins(source: THREE.BufferGeometry, repeats: number, ear = false) {
       const start = roots.length * 2;
       roots.push(src);
       for (const depth of [0, 1]) {
-        uvs.push(row / (rows - 1) * repeats + col * 0.618034, depth);
+        uvs.push(uv.getX(src), uv.getY(src));
+        fiberUvs.push(row / (rows - 1) * repeats + col * 0.618034, depth);
         if (lengths) along.push(lengths.getX(src));
-        if (ear) earHeights.push(uv.getY(src));
       }
       if (row > first) indices.push(start - 2, start - 1, start, start, start - 1, start + 1);
     }
@@ -92,28 +92,51 @@ function makeFins(source: THREE.BufferGeometry, repeats: number, ear = false) {
   const geo = new THREE.BufferGeometry();
   const positions = new THREE.BufferAttribute(new Float32Array(roots.length * 6), 3);
   const normals = new THREE.BufferAttribute(new Float32Array(roots.length * 6), 3);
+  // A fin has one root UV at both ends of each hair. Supply the surface tangent
+  // explicitly so the normal map does not derive its frame from a collapsed UV.
+  const tangents = new THREE.BufferAttribute(new Float32Array(roots.length * 8), 4);
   if (!lathe && !sphere) {
     positions.setUsage(THREE.DynamicDrawUsage);
     normals.setUsage(THREE.DynamicDrawUsage);
+    tangents.setUsage(THREE.DynamicDrawUsage);
   }
   geo.setAttribute('position', positions);
   geo.setAttribute('rest', positions);
   geo.setAttribute('normal', normals);
+  geo.setAttribute('tangent', tangents);
   if (along.length) geo.setAttribute('along', new THREE.Float32BufferAttribute(along, 1));
-  if (ear) geo.setAttribute('earHeight', new THREE.Float32BufferAttribute(earHeights, 1));
+  geo.setAttribute('fiberUv', new THREE.Float32BufferAttribute(fiberUvs, 2));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   const p = source.getAttribute('position'), n = source.getAttribute('normal');
+  const root = new THREE.Vector3(), normal = new THREE.Vector3();
+  const tangent = new THREE.Vector3(), bitangent = new THREE.Vector3();
+  const uStep = lathe ? rows : 1, vStep = lathe ? 1 : columns + 1;
   function sync() {
     for (let i = 0; i < roots.length; i++) {
       const j = roots[i], v = i * 2;
       positions.setXYZ(v, p.getX(j), p.getY(j), p.getZ(j));
       normals.setXYZ(v, n.getX(j), n.getY(j), n.getZ(j));
+      root.fromBufferAttribute(p, j);
+      normal.fromBufferAttribute(n, j);
+      tangent.fromBufferAttribute(p, j + uStep).sub(root);
+      tangent.addScaledVector(normal, -tangent.dot(normal));
+      if (tangent.lengthSq() < 1e-12) {
+        tangent.set(Math.abs(normal.y) > 0.9 ? 1 : 0, Math.abs(normal.y) > 0.9 ? 0 : 1, 0).cross(normal);
+      }
+      tangent.normalize();
+      const row = lathe ? j % rows : Math.floor(j / (columns + 1));
+      const neighbor = row + 1 < rows ? j + vStep : j - vStep;
+      bitangent.fromBufferAttribute(p, neighbor).sub(root);
+      const sign = normal.cross(tangent).dot(bitangent) * (uv.getY(neighbor) - uv.getY(j));
+      tangents.setXYZW(v, tangent.x, tangent.y, tangent.z, sign < 0 ? -1 : 1);
+      tangents.copyAt(v + 1, tangents, v);
       positions.copyAt(v + 1, positions, v);
       normals.copyAt(v + 1, normals, v);
     }
     positions.needsUpdate = true;
     normals.needsUpdate = true;
+    tangents.needsUpdate = true;
   }
   sync();
   return { geo, sync };
@@ -121,12 +144,10 @@ function makeFins(source: THREE.BufferGeometry, repeats: number, ear = false) {
 
 export class FurDetail {
   private strips: ReturnType<typeof makeFins>;
-  private readonly fins: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  private shells?: THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  constructor(private readonly body: THREE.Mesh, private readonly defines: Record<string, number>,
-    private readonly vertexInputs: string, private readonly furPattern: string,
-    private readonly palette: Record<string, THREE.IUniform>, private readonly baseFibers: THREE.Texture,
-    private readonly tiles: FurDetailTiles, private readonly armRootPush: string) {
+  private readonly fins: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
+  private shells?: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
+  constructor(private readonly body: THREE.Mesh, private readonly coat: THREE.MeshPhysicalMaterial,
+    private readonly tiles: FurDetailTiles) {
     this.strips = this.makeStrips();
     this.fins = new THREE.Mesh(this.strips.geo, this.material(true));
     this.fins.name = 'Fur fins';
@@ -138,10 +159,10 @@ export class FurDetail {
 
   private makeStrips() {
     const geometry = this.body.geometry;
-    if (this.defines.CAT_BODY) return makeFins(geometry, 8);
+    if (this.coat.defines?.CAT_BODY) return makeFins(geometry, 8);
     // The side-view hairs lean toward decreasing U. Point them toward the tail tip.
-    if (this.defines.TAIL && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -5);
-    if (this.defines.EAR) return makeFins(geometry, -2, true);
+    if (this.coat.defines?.TAIL && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -5);
+    if (this.coat.defines?.EAR) return makeFins(geometry, -2, true);
     return makeFins(geometry, 1.4);
   }
 
@@ -149,11 +170,7 @@ export class FurDetail {
     if (!this.fins.visible && mode !== 'base') this.strips.sync();
     this.fins.visible = mode !== 'base';
     if (mode === 'shells' && !this.shells) {
-      const mesh = new THREE.InstancedMesh(this.body.geometry, this.material(false), 2);
-      // The vertex shader applies instance scale to pile height alone. Draw inner first.
-      mesh.setMatrixAt(0, new THREE.Matrix4().makeScale(0.34, 0.34, 0.34));
-      mesh.setMatrixAt(1, new THREE.Matrix4().makeScale(0.94, 0.94, 0.94));
-      mesh.instanceMatrix.needsUpdate = true;
+      const mesh = new THREE.InstancedMesh(this.shellGeometry(), this.material(false), 2);
       mesh.name = 'Fur shells';
       mesh.renderOrder = this.body.renderOrder + 0.1;
       mesh.layers.mask = this.body.layers.mask;
@@ -164,6 +181,19 @@ export class FurDetail {
     if (this.shells) this.shells.visible = mode === 'shells';
   }
 
+  private shellGeometry(): THREE.BufferGeometry {
+    const geometry = this.body.geometry;
+    if (!geometry.hasAttribute('furDepth')) {
+      geometry.setAttribute('furDepth', new THREE.InstancedBufferAttribute(new Float32Array([0.34, 0.94]), 1));
+    }
+    return geometry;
+  }
+
+  setEnvironmentIntensity(intensity: number): void {
+    this.fins.material.envMapIntensity = intensity;
+    if (this.shells) this.shells.material.envMapIntensity = intensity;
+  }
+
   syncMovingRoots(): void {
     if (this.fins.visible) this.strips.sync();
   }
@@ -172,7 +202,7 @@ export class FurDetail {
     this.fins.geometry.dispose();
     this.strips = this.makeStrips();
     this.fins.geometry = this.strips.geo;
-    if (this.shells) this.shells.geometry = this.body.geometry;
+    if (this.shells) this.shells.geometry = this.shellGeometry();
   }
 
   dispose(): void {
@@ -186,33 +216,32 @@ export class FurDetail {
     }
   }
 
-  private material(fin: boolean): THREE.ShaderMaterial {
-    const cap = !!(this.defines.TAIL || this.defines.ARM) && this.body.geometry instanceof THREE.SphereGeometry;
-    const mat = new THREE.ShaderMaterial({
-      defines: { ...this.defines, ...(fin && { FUR_FIN: 1 }), ...(cap && { LIMB_CAP: 1 }) },
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...this.palette,
-        uTile: { value: this.tiles.get(fin) }, uBaseFibers: { value: this.baseFibers } },
-      lights: true, transparent: true, depthWrite: false,
-      side: fin ? THREE.DoubleSide : THREE.FrontSide,
-      vertexShader: this.vertexInputs + `
-        #if defined(EAR) && defined(FUR_FIN)
-          attribute float earHeight;
-        #endif
+  private material(fin: boolean): THREE.MeshPhysicalMaterial {
+    const mat = this.coat.clone();
+    const cap = this.body.geometry instanceof THREE.SphereGeometry && (this.coat.defines?.TAIL || this.coat.defines?.ARM);
+    mat.defines = { ...this.coat.defines, ...(fin ? { FUR_FIN: 1 } : { FUR_SHELL: 1 }) };
+    if (cap) mat.defines.LIMB_CAP = 1;
+    mat.depthWrite = false;
+    mat.side = fin ? THREE.DoubleSide : THREE.FrontSide;
+    mat.forceSinglePass = true;
+    mat.onBeforeCompile = (shader, renderer) => {
+      this.coat.onBeforeCompile(shader, renderer);
+      shader.uniforms.uTile = { value: this.tiles.get(fin) };
+      const varyings = `
         varying vec2 vFiberUv;
-        #if defined(CAT_BODY) && !defined(FUR_FIN)
-          varying vec2 vPigmentUv;
-        #endif
-        #ifndef FUR_FIN
+        #ifdef FUR_SHELL
           varying float vDepth;
         #endif
-        varying vec3 vEye;
-        void main() {
-          setFurCoordinates();
+      `;
+      shader.vertexShader = varyings + `
+        #ifdef FUR_FIN
+          attribute vec2 fiberUv;
+        #else
+          attribute float furDepth;
+        #endif
+      ` + shader.vertexShader.replace('#include <morphtarget_vertex>', `
+        {
           vec3 p = position, n = normal;
-          #if defined(CAT_BODY) && !defined(FUR_FIN)
-            if (uv.x < 0.0001 || uv.x > 0.9999) n.x = 0.0;
-            if (dot(rest.xz, rest.xz) < 0.000001) n = vec3(0, rest.y > 1.0 ? 1.0 : -1.0, 0);
-          #endif
           #ifdef CAT_BODY
             float face = smoothstep(1.2, 1.5, p.y) * smoothstep(0.24, 0.45, p.z);
             float crown = smoothstep(1.72, 1.94, p.y);
@@ -222,11 +251,7 @@ export class FurDetail {
           #elif defined(EAR)
             float pile = mix(0.013, 0.006, smoothstep(0.35, 0.86, normal.z));
             // Taper before the meridians meet; a full pile at the pole splits the ear tip.
-            #ifdef FUR_FIN
-              pile *= 1.0 - smoothstep(0.78, 0.97, earHeight);
-            #else
-              pile *= 1.0 - smoothstep(0.78, 0.97, uv.y);
-            #endif
+            pile *= 1.0 - smoothstep(0.78, 0.97, uv.y);
           #elif defined(PAW)
             // Paws are unit spheres scaled separately along each axis.
             float top = smoothstep(0.22, 0.84, normal.y);
@@ -241,17 +266,14 @@ export class FurDetail {
             #endif
           #endif
           #ifdef FUR_FIN
-            float h = uv.y;
-            vFiberUv = uv;
+            float h = 0.68 * fiberUv.y;
+            vFiberUv = fiberUv;
           #else
-            float h = instanceMatrix[0][0];
+            float h = furDepth;
             vDepth = h;
           #endif
           #if defined(CAT_BODY) && !defined(FUR_FIN)
-            float angle = 6.2831853 * uv.x;
-            vFiberUv = vec2(uv.x * 9.0 + 0.40 * p.y * sin(angle), uv.y * 5.0);
-            vPigmentUv = uv * vec2(6.0, 5.0) + vec2(sin(angle) * (0.44 * p.y
-              + 0.85 * smoothstep(1.14, 1.55, p.y)) + 0.08 * sin(3.0 * angle + 5.0 * p.y), 1.25 * p.y);
+            vFiberUv = vNormalMapUv * vec2(1.5, 0.88);
           #elif !defined(FUR_FIN)
             vFiberUv = uv * vec2(3.0, 2.0);
             #if defined(TAIL) && !defined(LIMB_CAP)
@@ -278,77 +300,44 @@ export class FurDetail {
             vec3 unused = position;
             deformFur(unused, growth);
           #endif
-          deformFur(p, n);
-          p += pile * h * growth;
-          vec4 mv = modelViewMatrix * vec4(p, 1);
-          #ifdef ARM
-            ${this.armRootPush}
-          #endif
-          vFurNormal = normalize(normalMatrix * n);
-          vEye = -mv.xyz;
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: this.furPattern + `
-        #include <common>
-        #include <lights_pars_begin>
-        varying vec2 vFiberUv;
-        #if defined(CAT_BODY) && !defined(FUR_FIN)
-          varying vec2 vPigmentUv;
-          uniform sampler2D uBaseFibers;
-        #endif
-        varying vec3 vEye;
-        uniform sampler2D uTile;
-        #ifndef FUR_FIN
-          varying float vDepth;
-        #endif
-        void main() {
-          vec3 n = normalize(vFurNormal);
-          float facing = abs(dot(n, normalize(vEye)));
+          transformed += pile * h * growth;
+        }
+        #include <morphtarget_vertex>
+      `);
+      shader.fragmentShader = varyings + 'uniform sampler2D uTile;\n' + shader.fragmentShader
+        .replace('#include <alphamap_fragment>', `
+          float layerFacing = abs(dot(normalize(vFurNormal), normalize(vViewPosition)));
           #ifdef FUR_FIN
             float sampleCoverage = texture2D(uTile, vFiberUv).r;
             float coverage = mix(1.0, sampleCoverage, smoothstep(0.02, 0.32, vFiberUv.y));
-            float alpha = coverage * (1.0 - smoothstep(0.12, 0.39, facing));
+            float tipFade = 1.0 - smoothstep(0.40, 1.0, vFiberUv.y);
+            float alpha = coverage * tipFade * (1.0 - smoothstep(0.12, 0.39, layerFacing));
           #else
             float density = texture2D(uTile, vFiberUv).r;
             #ifdef CAT_BODY
               // Cross the lathe pole with a planar patch combed from forehead to nape.
-              float crown = smoothstep(1.79, 1.94, vRest.y);
-              vec2 crownUv = vRest.xz * vec2(4.2, 3.1);
-              crownUv.x += 0.8 * vRest.x * vRest.z;
-              crownUv.y += 0.024 * vDepth;
-              density = mix(density, texture2D(uTile, crownUv).r, crown);
+              float crownMask = crownBlend(vRest);
+              density = mix(density, texture2D(uTile, crownUv(vRest) + vec2(0.0, 0.024 * vDepth)).r, crownMask);
             #endif
             float cutoff = 0.10 + vDepth * 0.22;
             float alpha = smoothstep(cutoff, cutoff + 0.34, density)
-              * mix(0.63, 0.82, 1.0 - facing);
+              * mix(0.63, 0.82, 1.0 - layerFacing);
             #ifdef CAT_BODY
-              alpha *= max(crown, smoothstep(0.05, 0.26, length(vRest.xz)));
+              alpha *= max(crownMask, smoothstep(0.05, 0.26, length(vRest.xz)));
             #endif
           #endif
           if (alpha < 0.012) discard;
-          vec3 light = vec3(0.0);
-          #if NUM_DIR_LIGHTS > 0
-          for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
-            light += directionalLights[i].color * max(dot(n, directionalLights[i].direction), 0.0);
-          }
-          #endif
-          vec3 root = vRest;
-          #if defined(CAT_BODY) && !defined(FUR_FIN)
-            root += (texture2D(uBaseFibers, vPigmentUv).a - 0.5) * vec3(0.024, 0.020, 0.0);
-          #endif
-          vec3 coat = furBaseColor(root);
-          vec3 color = coat * (0.79 + 0.22 * light / (1.0 + light)) + 0.0028 * light;
-          #ifndef FUR_FIN
-            // Shadow the underfur and let only exposed tips catch the portrait lights.
-            color *= mix(0.81, 1.08, vDepth);
-            color += 0.014 * vDepth * vDepth * density * light / (1.0 + light);
-          #endif
-          gl_FragColor = vec4(color, alpha);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    });
-    mat.forceSinglePass = true;
+          diffuseColor.a *= alpha;
+        `);
+      if (fin) {
+        // Both sides of a strip shade with the outward coat normal and tangent.
+        shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', `
+          #undef DOUBLE_SIDED
+          #include <normal_fragment_begin>
+          #define DOUBLE_SIDED
+        `);
+      }
+    };
     return mat;
   }
 }

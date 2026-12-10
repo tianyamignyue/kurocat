@@ -1,10 +1,73 @@
 import * as THREE from 'three';
+import { Body, Equator, Horizon, Illumination, Observer } from 'astronomy-engine';
+import { FurBaseColorMap } from './furBaseColorMap';
 import { FurDetail, FurDetailTiles, type FurDetailMode } from './furVolume3d';
 import type { CatSkinConfig, CatSpot } from './catSkins';
 
 const MAX_CUSTOM_SPOTS = 16;
 
+export interface FurLightSources {
+  sun: boolean;
+  moon: boolean;
+  rim: boolean;
+  environment: boolean;
+}
+const ALL_LIGHT_SOURCES: FurLightSources = { sun: true, moon: true, rim: true, environment: true };
+// Keep each rim at least as far off the rear axis as the noon studio light.
+const MIN_RIM_X = 1.3;
+
+function lightOrbit(x: number, y: number, z: number): THREE.Spherical {
+  return new THREE.Spherical().setFromCartesianCoords(x, y, z);
+}
+
+function interpolateLightDirection(light: THREE.DirectionalLight, from: THREE.Spherical,
+  to: THREE.Spherical, t: number): void {
+  const { lerp } = THREE.MathUtils;
+  // Theta is signed around +Z. Interpolating across zero takes the front arc on side changes.
+  light.position.setFromSphericalCoords(lerp(from.radius, to.radius, t),
+    lerp(from.phi, to.phi, t), lerp(from.theta, to.theta, t));
+}
+
+// Interpolate colors in Three's linear working space. Noon uses the original studio rig.
+function portraitLight(key: number, strength: number, x: number, rim: number,
+  edge: number, tint: number, reflection: number) {
+  const rimX = -Math.sign(x) * Math.max(MIN_RIM_X, Math.abs(x) * (1.3 / 1.35));
+  return { key: new THREE.Color(key), strength,
+    rimOrbit: lightOrbit(rimX, -0.14, -1.65),
+    rim: new THREE.Color(rim), edge, tint: new THREE.Color(tint), reflection };
+}
+const moonlight = portraitLight(0xafcaff, 1.65, 1.05, 0x9dbaff, 3.1, 0xbfcfea, 0.95);
+const daylight = portraitLight(0xfffaf3, 2.8, -1.35, 0xcbdfff, 4.2, 0xffffff, 1.55);
+const DAYLIGHT = [
+  { minute: 0, ...moonlight },
+  { minute: 4 * 60, ...moonlight },
+  { minute: 6 * 60 + 30, ...portraitLight(0xffdbb5, 2.55, -2.1, 0xb4c9ff, 3.4, 0xffefdc, 1.32) },
+  { minute: 10 * 60, ...daylight },
+  { minute: 15 * 60, ...daylight },
+  { minute: 18 * 60, ...portraitLight(0xffae79, 2.75, 2.15, 0xd2dfec, 2.15, 0xffdbc8, 1.18) },
+  { minute: 21 * 60, ...moonlight },
+  { minute: 24 * 60, ...moonlight },
+];
+
 export type RenderStyle3D = '3d' | '2d';
+
+const BEIJING = new Observer(39.9042, 116.4074, 0);
+export interface PreviewSky {
+  timestamp: number;
+  latitude: number;
+  longitude: number;
+}
+
+// The scene axes are east (+X), up (+Y), south (+Z).
+function setCelestialDirection(light: THREE.DirectionalLight, body: Body, instant: Date, observer: Observer): number {
+  const equator = Equator(body, instant, observer, true, true);
+  const { azimuth, altitude } = Horizon(instant, observer, equator.ra, equator.dec);
+  const az = THREE.MathUtils.degToRad(azimuth);
+  const alt = THREE.MathUtils.degToRad(altitude);
+  light.position.set(Math.sin(az) * Math.cos(alt), Math.sin(alt), -Math.cos(az) * Math.cos(alt));
+  // Fade across the first three degrees above the geometric horizon.
+  return THREE.MathUtils.smoothstep(altitude, 0, 3);
+}
 
 /**
  * Push shoulder vertices slightly away from the camera along view ray
@@ -63,7 +126,6 @@ export interface FurPalette3D {
   shade: number;
   paw: string;
   pawTuckLine: string | null;
-  toe: string;
   whisker: string;
   whiskerOpacity: number;
   nose: string | null;
@@ -136,7 +198,6 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         shade: is3D ? 1.0 : 0,
         paw: '#0e0e11',
         pawTuckLine: null,
-        toe: '#23252d',
         whisker: '#d4d8e0',
         whiskerOpacity: 0.56,
         nose: null,
@@ -175,7 +236,6 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         shade: is3D ? 0.85 : 0,
         paw: '#fdfbf7',
         pawTuckLine: 'rgba(116, 102, 90, 0.28)',
-        toe: '#d4c8bc',
         whisker: '#7e6f64',
         whiskerOpacity: 0.56,
         nose: '#ee8e9e',
@@ -214,7 +274,6 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         shade: is3D ? 0.88 : 0,
         paw: '#fff5e4',
         pawTuckLine: 'rgba(155, 84, 30, 0.26)',
-        toe: '#d8ad84',
         whisker: '#fff9ee',
         whiskerOpacity: 0.68,
         nose: '#ee8d98',
@@ -253,7 +312,6 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         shade: is3D ? 0.82 : 0,
         paw: '#fcfaf4',
         pawTuckLine: 'rgba(110, 98, 90, 0.28)',
-        toe: '#d8c5be',
         whisker: '#85786f',
         whiskerOpacity: 0.56,
         nose: '#ef95a2',
@@ -270,15 +328,16 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         accentRight,
         accentSide,
       };
-    case 'tuxedo':
+    case 'tuxedo': {
+      const coat = is3D ? '#241d1c' : '#191a1f';
       return {
         id: 'tuxedo',
-        fur: '#191a1f',
+        fur: coat,
         light: '#faf9f5',
-        dark: '#191a1f',
-        patchA: '#191a1f',
-        patchB: '#191a1f',
-        point: '#191a1f',
+        dark: coat,
+        patchA: coat,
+        patchB: coat,
+        point: coat,
         earOuter: null,
         tailBase: null,
         inner: '#dfb1b8',
@@ -292,7 +351,6 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         shade: is3D ? 0.96 : 0,
         paw: '#faf9f5',
         pawTuckLine: 'rgba(92, 96, 108, 0.28)',
-        toe: '#c7c5bd',
         whisker: '#e6e9f0',
         whiskerOpacity: 0.64,
         nose: '#ee9aa6',
@@ -309,6 +367,7 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         accentRight,
         accentSide,
       };
+    }
     case 'siamese':
       return {
         id: 'siamese',
@@ -331,7 +390,6 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         shade: is3D ? 0.86 : 0,
         paw: '#3d2c22',
         pawTuckLine: 'rgba(180, 158, 140, 0.30)',
-        toe: '#695244',
         whisker: '#6c5a4f',
         whiskerOpacity: 0.56,
         nose: '#2d201a',
@@ -397,7 +455,6 @@ export function resolveFurPalette3D(skin: CatSkinConfig, style: RenderStyle3D): 
         shade: is3D ? 0.86 : 0,
         paw: parseRgbOrHexColor(skin.pawColor || furHex, '#faf8f2').hex,
         pawTuckLine: isDark ? 'rgba(182, 188, 198, 0.34)' : 'rgba(110, 98, 90, 0.28)',
-        toe: '#bdb5aa',
         whisker: whiskerParsed.hex,
         whiskerOpacity: whiskerParsed.opacity ?? 0.6,
         nose: skin.noseColor ? parseRgbOrHexColor(skin.noseColor, '#ee8e9e').hex : (isDark ? null : '#ee8e9e'),
@@ -460,7 +517,7 @@ function makeFurStudioMap(): THREE.DataTexture {
 
 // Sparse Gabor splats: the Gaussian envelope groups the fibers, while a
 // random-phase carrier varies across the grain. Wrap splats across tile edges.
-function makeShortFurNormals(): THREE.DataTexture {
+function makeShortFurMaps() {
   const size = 512;
   const height = new Float32Array(size * size);
   let seed = 7301;
@@ -511,29 +568,48 @@ function makeShortFurNormals(): THREE.DataTexture {
       }
     }
   }
-  const data = new Uint8Array(size * size * 4);
+  const normal = new Uint8Array(size * size * 4);
+  const orm = new Uint8Array(normal.length);
   const n = new THREE.Vector3();
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       n.set(strands[index(x - 1, y)] - strands[index(x + 1, y)],
         strands[index(x, y - 1)] - strands[index(x, y + 1)], 1.2).normalize();
-      const i = index(x, y) * 4;
-      data[i] = (n.x + 1) * 127.5;
-      data[i + 1] = (n.y + 1) * 127.5;
-      data[i + 2] = 255 * strands[index(x, y)];
-      // Store a centered fiber signal alongside the normals for pigment edges.
-      data[i + 3] = 127.5 + 127.5 * Math.tanh(1.2 * height[index(x, y)]);
+      const k = index(x, y), i = k * 4;
+      const strand = strands[k];
+      const clump = Math.tanh(1.2 * height[k]);
+      normal[i] = Math.round((n.x + 1) * 127.5);
+      normal[i + 1] = Math.round((n.y + 1) * 127.5);
+      normal[i + 2] = Math.round((n.z + 1) * 127.5);
+      normal[i + 3] = 127.5 + 127.5 * clump; // Extra channel for feathering pigment boundaries.
+      // Nearby raised hairs occlude the root; exposed strands have a smoother sheen.
+      const neighbors = (strands[index(x - 3, y)] + strands[index(x + 3, y)]
+        + strands[index(x, y - 3)] + strands[index(x, y + 3)]) * 0.25;
+      const cavity = Math.max(0, neighbors - strand);
+      orm[i] = Math.round(255 * (1 - 0.24 * cavity));
+      const tip = THREE.MathUtils.smoothstep(strand, 0.08, 0.70);
+      orm[i + 1] = Math.round(255 * (0.70 - 0.38 * tip + 0.014 * clump));
+      orm[i + 2] = 0;
+      orm[i + 3] = Math.round(255 * strand); // Fur tip coverage, independent of metalness.
     }
   }
-  const texture = new THREE.DataTexture(data, size, size);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(6, 5);
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.anisotropy = 4;
-  texture.generateMipmaps = true;
-  texture.needsUpdate = true;
-  return texture;
+  function tile(name: string, data: Uint8Array) {
+    const texture = new THREE.DataTexture(data, size, size);
+    texture.name = name;
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(6, 5);
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.anisotropy = 4;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    return texture;
+  }
+  return {
+    normal: tile('Short fur tangent normal', normal),
+    orm: tile('Short fur occlusion roughness metallic', orm),
+  };
 }
 
 /**
@@ -543,13 +619,21 @@ function makeShortFurNormals(): THREE.DataTexture {
 export class FurShaderSystem {
   public readonly uniforms: Record<string, THREE.IUniform>;
   private readonly variants = new Map<THREE.ShaderMaterial, {
-    create: (env: THREE.Texture) => THREE.MeshPhysicalMaterial;
+    create: (env: THREE.Texture, baseColor: THREE.Texture) => THREE.MeshPhysicalMaterial;
+    createBaseColor: (normal: THREE.Texture) => FurBaseColorMap;
+    baseColor?: FurBaseColorMap;
+    source?: THREE.Mesh;
     physical?: THREE.MeshPhysicalMaterial;
-    createDetail?: (mesh: THREE.Mesh, fibers: THREE.Texture) => FurDetail;
   }>();
   private studioMap?: THREE.DataTexture;
-  private fiberNormals?: THREE.DataTexture;
-  private portraitLights?: THREE.Group;
+  private fiberMaps?: ReturnType<typeof makeShortFurMaps>;
+  private baseColorsDirty = true;
+  private paletteKey = '';
+  private readonly sunLight = new THREE.DirectionalLight();
+  private readonly moonLight = new THREE.DirectionalLight(moonlight.key);
+  private readonly portraitRim = new THREE.DirectionalLight();
+  private readonly portraitLights = new THREE.Group();
+  private reflectionIntensity = 1.55;
   private physicalEnabled = false;
   private readonly detailTiles = new FurDetailTiles();
   private readonly details = new Map<THREE.Mesh, FurDetail>();
@@ -557,18 +641,17 @@ export class FurShaderSystem {
 
   public setDetail(scene: THREE.Scene, mode: FurDetailMode): boolean {
     if (mode === this.detailMode) return false;
-    const fibers = this.fiberNormals;
-    if (fibers && !this.details.size && mode !== 'base') {
-      const factories = new Map<THREE.Material, (mesh: THREE.Mesh, fibers: THREE.Texture) => FurDetail>();
+    if (this.physicalEnabled && !this.details.size && mode !== 'base') {
+      const coats = new Set<THREE.Material>();
       for (const pair of this.variants.values()) {
-        if (pair.physical && pair.createDetail) factories.set(pair.physical, pair.createDetail);
+        if (pair.physical && !pair.physical.defines?.QUADRUPED) coats.add(pair.physical);
       }
       const meshes: THREE.Mesh[] = [];
       scene.traverse(obj => { if (obj instanceof THREE.Mesh) meshes.push(obj); });
       for (const mesh of meshes) {
-        if (Array.isArray(mesh.material)) continue;
-        const create = factories.get(mesh.material);
-        if (create) this.details.set(mesh, create(mesh, fibers));
+        if (mesh.material instanceof THREE.MeshPhysicalMaterial && coats.has(mesh.material)) {
+          this.details.set(mesh, new FurDetail(mesh, mesh.material, this.detailTiles));
+        }
       }
     }
     for (const detail of this.details.values()) detail.setMode(mode);
@@ -578,6 +661,7 @@ export class FurShaderSystem {
   }
 
   public updateDetailGeometry(mesh: THREE.Mesh): void {
+    this.baseColorsDirty = true;
     this.details.get(mesh)?.updateGeometry();
   }
 
@@ -588,25 +672,17 @@ export class FurShaderSystem {
   public setPhysical(scene: THREE.Scene, enabled: boolean): boolean {
     if (this.physicalEnabled === enabled) return false;
     if (enabled) {
-      if (!this.portraitLights) {
-        const key = new THREE.DirectionalLight(0xfffaf3, 2.8);
-        key.name = 'Portrait key';
-        key.position.set(-1.35, -0.47, 2);
-        const rim = new THREE.DirectionalLight(0xcbdfff, 4.2);
-        rim.name = 'Portrait rim';
-        rim.position.set(1.3, -0.14, -1.65);
-        this.portraitLights = new THREE.Group();
-        this.portraitLights.add(key, rim);
-      }
       scene.add(this.portraitLights);
     } else {
-      this.portraitLights?.removeFromParent();
+      this.portraitLights.removeFromParent();
     }
     const replacements = new Map<THREE.Material, THREE.Material>();
     for (const [classic, pair] of this.variants) {
       if (enabled) {
         this.studioMap ??= makeFurStudioMap();
-        pair.physical ??= pair.create(this.studioMap);
+        this.fiberMaps ??= makeShortFurMaps();
+        pair.baseColor ??= pair.createBaseColor(this.fiberMaps.normal);
+        pair.physical ??= pair.create(this.studioMap, pair.baseColor.target.texture);
         replacements.set(classic, pair.physical);
       } else if (pair.physical) {
         replacements.set(pair.physical, classic);
@@ -614,6 +690,8 @@ export class FurShaderSystem {
     }
     scene.traverse((object) => {
       if (object instanceof THREE.Mesh) {
+        const pair = this.variants.get(object.material);
+        if (enabled && pair) pair.source = object;
         const replacement = replacements.get(object.material);
         if (replacement) object.material = replacement;
       }
@@ -622,19 +700,48 @@ export class FurShaderSystem {
     return true;
   }
 
+  public invalidateBaseColors(): void {
+    this.baseColorsDirty = true;
+  }
+
+  public bakeBaseColors(renderer: THREE.WebGLRenderer): void {
+    if (!this.physicalEnabled || !this.baseColorsDirty) return;
+    const target = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    try {
+      for (const pair of this.variants.values()) {
+        if (pair.source) pair.baseColor?.render(renderer, pair.source.geometry);
+      }
+      this.baseColorsDirty = false;
+    } finally {
+      renderer.setRenderTarget(target, face, mip);
+    }
+  }
+
   public dispose(scene: THREE.Scene): void {
     for (const detail of this.details.values()) detail.dispose();
     this.details.clear();
     this.detailTiles.dispose();
     this.setPhysical(scene, false);
-    for (const pair of this.variants.values()) pair.physical?.dispose();
+    for (const pair of this.variants.values()) {
+      pair.physical?.dispose();
+      pair.baseColor?.dispose();
+    }
     this.variants.clear();
     this.studioMap?.dispose();
-    this.fiberNormals?.dispose();
+    if (this.fiberMaps) Object.values(this.fiberMaps).forEach(texture => texture.dispose());
   }
 
   constructor() {
+    this.sunLight.name = 'Portrait sun';
+    this.moonLight.name = 'Portrait moon';
+    this.portraitRim.name = 'Portrait rim';
+    this.portraitLights.add(this.sunLight, this.moonLight, this.portraitRim);
     this.uniforms = {
+      uDaylightTint: { value: new THREE.Color(0xffffff) },
+      uSunDirection: { value: this.sunLight.position },
+      uMoonDirection: { value: this.moonLight.position },
+      uCelestialWeights: { value: new THREE.Vector2() },
       uLayeredCoat: { value: 0 },
       uFur: { value: new THREE.Color('#141315') },
       uLight: { value: new THREE.Color('#f7f5ee') },
@@ -848,6 +955,10 @@ export class FurShaderSystem {
     `;
 
     const furPattern = `
+      #ifdef FUR_COLOR_BAKE
+        varying vec2 vBakeUv;
+      #endif
+      uniform vec3 uDaylightTint;
       uniform vec3 uFur, uLight, uDark, uPatchA, uPatchB, uPoint, uInner, uPawColor, uEarOuter, uEarTip, uArmColor, uTailBase, uTailTip;
       uniform float uStripes, uMuzzle, uBib, uCalico, uTuxedo, uPoints, uInnerAmt, uShade, uIsDarkFur, uEarOuterAmt, uEarTipAmt, uArmColorAmt, uTailBaseAmt, uTailTipAmt, uTailStripes;
       uniform int uSpotCount;
@@ -879,6 +990,13 @@ export class FurShaderSystem {
         return 1.0 - smoothstep(fill * 0.5 - 0.03, fill * 0.5, d);
       }
 
+      float coatFrontZ() {
+        #ifdef FUR_COLOR_BAKE
+          return vBakeUv.x * 2.0 - 1.0;
+        #else
+          return normalize(vFurNormal).z;
+        #endif
+      }
       vec3 furBaseColor(vec3 p) {
         vec3 col = uFur;
         float light = 0.0, dark = 0.0, inner = 0.0, point = 0.0;
@@ -1008,7 +1126,7 @@ export class FurShaderSystem {
             light = smoothstep(0.18, 0.48, vAlong);
             #ifndef LEFT
               float spotBand = 1.0 - smoothstep(0.05, 0.14, abs(vAlong - 0.62));
-              float frontFace = smoothstep(-0.15, 0.45, normalize(vFurNormal).z);
+              float frontFace = smoothstep(-0.15, 0.45, coatFrontZ());
               point = spotBand * frontFace * 0.82;
               light *= (1.0 - point);
             #endif
@@ -1106,13 +1224,13 @@ export class FurShaderSystem {
                 #ifdef LEFT
                   if (partCode > 1.5 && partCode < 2.5) {
                     float dAlong = abs(vAlong - spPos.x) / max(spPos.z, 0.05);
-                    float fFace = smoothstep(-0.20, 0.35, normalize(vFurNormal).z);
+                    float fFace = smoothstep(-0.20, 0.35, coatFrontZ());
                     smask = (1.0 - smoothstep(0.75, 1.0, dAlong)) * fFace;
                   }
                 #else
                   if (partCode > 2.5) {
                     float dAlong = abs(vAlong - spPos.x) / max(spPos.z, 0.05);
-                    float fFace = smoothstep(-0.20, 0.35, normalize(vFurNormal).z);
+                    float fFace = smoothstep(-0.20, 0.35, coatFrontZ());
                     smask = (1.0 - smoothstep(0.75, 1.0, dAlong)) * fFace;
                   }
                 #endif
@@ -1137,6 +1255,8 @@ export class FurShaderSystem {
     const fragmentShader = `
       ${furPattern}
       varying vec3 vViewDir;
+      uniform vec3 uSunDirection, uMoonDirection;
+      uniform vec2 uCelestialWeights;
       void main() {
         vec3 col = furBaseColor(vRest);
         vec3 p = vRest;
@@ -1144,8 +1264,9 @@ export class FurShaderSystem {
         vec3 n = normalize(vFurNormal);
         vec3 v = normalize(vViewDir);
         float ndv = clamp(dot(n, v), 0.0, 1.0);
-        // Pre-normalized (-0.28, 0.74, 0.62) and (0.58, 0.24, 0.45)
-        float keyLit = dot(n, vec3(-0.2785, 0.7361, 0.6167));
+        float sunLit = dot(n, mat3(viewMatrix) * uSunDirection);
+        float moonLit = dot(n, mat3(viewMatrix) * uMoonDirection);
+        float keyLit = sunLit * uCelestialWeights.x + moonLit * uCelestialWeights.y;
         float fillLit = dot(n, vec3(0.7510, 0.3108, 0.5827));
 
         // Keep crown-to-ear join seamlessly unified in value
@@ -1179,7 +1300,7 @@ export class FurShaderSystem {
           col *= 1.0 - uShade * 0.14 * pow(1.0 - ndv, 2.2);
         }
 
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col * uDaylightTint, 1.0);
         #include <colorspace_fragment>
       }
     `;
@@ -1191,39 +1312,54 @@ export class FurShaderSystem {
       defines,
     });
     this.variants.set(classic, {
-      createDetail: part === 'QUADRUPED' ? undefined : (mesh, fibers) =>
-        new FurDetail(mesh, defines, vertexInputs, furPattern, this.uniforms, fibers, this.detailTiles, ARM_ROOT_PUSH_GLSL),
-      create: (envMap) => {
+      createBaseColor: normal => new FurBaseColorMap(part, defines, furPattern, this.uniforms, normal),
+      create: (envMap, baseColor) => {
+        const maps = this.fiberMaps!;
         const material = new THREE.MeshPhysicalMaterial({
           transparent: true,
-          metalness: 0, roughness: 0.72, specularIntensity: 0.17,
-          sheen: 0.39, sheenRoughness: 0.82, sheenColor: 0xa5a8ae,
-          envMap, envMapIntensity: 1.55,
+          map: baseColor, normalMap: maps.normal,
+          aoMap: maps.orm, roughnessMap: maps.orm, metalnessMap: maps.orm,
+          metalness: 1, roughness: 1, specularIntensity: 0.82,
+          sheen: 0.25, sheenRoughness: 0.50, sheenColor: 0xbac0ca,
+          envMap, envMapIntensity: this.reflectionIntensity,
         });
-        this.fiberNormals ??= makeShortFurNormals();
-        material.normalMap = this.fiberNormals;
-        material.anisotropy = 0.58;
+        material.anisotropy = 0.76;
         material.anisotropyRotation = Math.PI / 2;
-        material.normalScale.setScalar(0.30);
+        material.normalScale.setScalar(0.48);
         material.defines = { ...material.defines, ...defines };
         material.onBeforeCompile = (shader) => {
           Object.assign(shader.uniforms, this.uniforms);
-          const pigmentUv = '#ifdef CAT_BODY\nvarying vec2 vPigmentUv;\n#endif\n';
           const layeredCoat = 'uniform float uLayeredCoat;\n';
-          shader.vertexShader = layeredCoat + pigmentUv + vertexInputs + shader.vertexShader
+          const bodyGroom = `
+            #ifdef CAT_BODY
+              varying vec3 vCoatAcross;
+              float crownBlend(vec3 root) {
+                return smoothstep(1.85, 1.94, root.y) * (1.0 - smoothstep(0.12, 0.35, length(root.xz)));
+              }
+              vec2 crownUv(vec3 root) { return root.xz * vec2(3.4, -2.5); }
+            #endif
+          `;
+          shader.vertexShader = layeredCoat + bodyGroom + vertexInputs + shader.vertexShader
             .replace('#include <uv_vertex>', `
               #include <uv_vertex>
               #ifdef CAT_BODY
-                // On the lathed body u=0/1 is the center of the face. Fan the
-                // coat out on both cheeks and down the flanks, continuous at the seam.
-                float cheek = smoothstep(1.14, 1.55, rest.y);
-                float spread = 0.44 * rest.y + 0.85 * cheek;
+                // Bend lines of constant U out over the cheeks and shoulders.
+                // Keep their gradient for the normal map and anisotropic reflection.
                 float angle = 6.2831853 * uv.x;
+                float s = sin(angle), c = cos(angle);
+                float fan = 0.5 * s * (1.0 + c);
+                vec2 zones = clamp((rest.y - vec2(0.38, 1.19)) / vec2(0.67, 0.53), 0.0, 1.0);
+                vec2 weights = vec2(0.48, 0.86);
+                float spread = dot(weights, zones * zones * (3.0 - 2.0 * zones));
+                float slope = dot(weights, 6.0 * zones * (1.0 - zones) / vec2(0.67, 0.53));
+                vNormalMapUv.x += normalMapTransform[0][0] * fan * spread / 6.2831853;
                 vNormalMapUv.y += 1.25 * rest.y;
-                vPigmentUv = vNormalMapUv;
-                vPigmentUv.x += sin(angle) * spread + 0.08 * sin(3.0 * angle + 5.0 * rest.y);
-                // Keep longitude increasing around the back, so strands never fold into bands.
-                vNormalMapUv.x += 0.26 * rest.y * sin(angle) + 0.055 * sin(2.0 * angle + 3.0 * rest.y);
+                float angularSlope = 1.0 + 0.5 * (c + c*c - s*s) * spread;
+                vec3 coatAcross = vec3(c * angularSlope, length(rest.xz) * fan * slope, -s * angularSlope);
+                coatAcross = mix(coatAcross, vec3(1, 0, 0), crownBlend(rest));
+                vec3 groomRoot = position;
+                deformFur(groomRoot, coatAcross);
+                vCoatAcross = normalMatrix * coatAcross;
               #elif defined(TAIL)
                 vNormalMapUv = uv * vec2(1.0, 3.5);
               #elif defined(ARM)
@@ -1263,37 +1399,58 @@ export class FurShaderSystem {
                 gl_Position = projectionMatrix * mvPosition;
               #endif
             `);
-          shader.fragmentShader = layeredCoat + pigmentUv + furPattern + shader.fragmentShader
-            .replace('#include <color_fragment>', `
+          const sampleFurTile = `
+            vec4 sampleFurTile(sampler2D tile, vec2 groomUv, float crown) {
+              vec4 texel = texture2D(tile, groomUv);
               #ifdef CAT_BODY
-                vec4 hair = texture2D(normalMap, vNormalMapUv * vec2(1.5, 0.88));
+                texel = mix(texel, texture2D(tile, crownUv(vRest)), crown);
+              #endif
+              return texel;
+            }
+          `;
+          shader.fragmentShader = layeredCoat + bodyGroom + 'uniform vec3 uDaylightTint;\nvarying vec3 vRest, vFurNormal;\nvarying float vAlong;\n'
+            + sampleFurTile + shader.fragmentShader
+            .replace('#include <map_fragment>', `
+              vec2 groomUv = vNormalMapUv;
+              float crown = 0.0;
+              #ifdef CAT_BODY
+                groomUv *= vec2(1.5, 0.88);
                 // Switch to a planar groom where the lathe's longitude pinches at the crown.
-                float crown = smoothstep(1.85, 1.94, vRest.y)
-                  * (1.0 - smoothstep(0.12, 0.35, length(vRest.xz)));
-                hair = mix(hair, texture2D(normalMap, vRest.xz * vec2(3.4, 2.5)), crown);
-                float fibers = texture2D(normalMap, vPigmentUv).a - 0.5;
+                crown = crownBlend(vRest);
+              #endif
+              vec3 fiberNormal = sampleFurTile(normalMap, groomUv, crown).rgb * 2.0 - 1.0;
+              vec4 furOrm = sampleFurTile(roughnessMap, groomUv, crown);
+              float tipsAtEdge = furOrm.a;
+              #ifdef CAT_BODY
                 // A side projection keeps individual tips visible where the surface UVs foreshorten.
                 vec2 fringeUv = vec2(dot(vRest, vec3(0.34, 0.76, 0.27)), 0.42 * length(vRest.xz));
-                float tipsAtEdge = mix(texture2D(normalMap, fringeUv).b, hair.b, mix(0.2, 1.0, crown));
-                vec3 coatPos = vRest + fibers * vec3(0.024, 0.020, 0.0);
-                diffuseColor.rgb = furBaseColor(coatPos);
-                diffuseColor.rgb *= 1.0 + 0.16 * fibers;
-              #else
-                vec4 hair = texture2D(normalMap, vNormalMapUv);
-                float tipsAtEdge = hair.b;
-                diffuseColor.rgb = furBaseColor(vRest);
+                tipsAtEdge = mix(texture2D(roughnessMap, fringeUv).a, tipsAtEdge, mix(0.2, 1.0, crown));
               #endif
+              vec2 colorUv = vMapUv;
+              #if defined(ARM) || defined(TAIL)
+                // Tube and end caps share a color map parameterized by facing and length.
+                colorUv = vec2(normalize(vFurNormal).z * 0.5 + 0.5, vAlong);
+              #endif
+              diffuseColor.rgb *= texture2D(map, colorUv).rgb * (0.90 + 0.09 * furOrm.a);
               float facing = dot(normalize(vFurNormal), normalize(vViewPosition));
               float tipDepth = mix(0.15, 0.025, smoothstep(0.025, 0.60, tipsAtEdge));
               // Fins supply the transparent fringe in layered modes. Their roots need a solid coat.
               diffuseColor.a = mix(smoothstep(tipDepth - 0.12, tipDepth + 0.07, facing), 1.0, uLayeredCoat);
               if (diffuseColor.a < 0.005) discard;
-              float darkCoat = 1.0 - smoothstep(0.025, 0.55, dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
-              diffuseColor.rgb *= 1.0 + (hair.b - 0.24) * mix(0.22, 1.45, darkCoat);
             `)
+            .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * furOrm.g;')
+            .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * furOrm.b;')
+            .replace('#include <aomap_fragment>', THREE.ShaderChunk.aomap_fragment
+              .replace('texture2D( aoMap, vAoMapUv ).r', 'furOrm.r'))
             .replace('#include <normal_fragment_maps>', `
-              vec2 slope = (hair.rg * 2.0 - 1.0) * normalScale;
-              normal = normalize(tbn * vec3(slope, 1.0));
+              #ifdef CAT_BODY
+                vec3 groomAcross = vCoatAcross - normal * dot(vCoatAcross, normal);
+                if (dot(groomAcross, groomAcross) > 0.000001) {
+                  tbn[0] = normalize(groomAcross);
+                  tbn[1] = cross(normal, tbn[0]);
+                }
+              #endif
+              normal = normalize(tbn * vec3(fiberNormal.xy * normalScale, fiberNormal.z));
             `)
             .replace('#include <lights_physical_fragment>', `
               // The derivative frame retains UV stretch for normal mapping. GGX expects
@@ -1307,25 +1464,13 @@ export class FurShaderSystem {
               tbn[1] = normalize(cross(normal, tbn[0]));
               #include <lights_physical_fragment>
               // Keep the reflected light concentrated on the exposed fiber tips.
-              float tips = smoothstep(0.05, 0.62, hair.b);
-              float grazing = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
-              material.sheenColor *= mix(0.42, 0.95, tips) * mix(0.45, 1.0, grazing);
+              #ifdef USE_SHEEN
+                float tips = smoothstep(0.05, 0.62, furOrm.a);
+                material.sheenColor *= mix(0.22, 1.0, tips);
+              #endif
             `)
             .replace('#include <opaque_fragment>', `
-              // Compress the studio light's color cast toward the coat palette.
-              // This diffuse response is zero in shadow and equals the pigment at unit light.
-              vec3 pigment = diffuseColor.rgb;
-              vec3 diffuseCoat = totalDiffuse * pigment
-                / max(mix(pigment, totalDiffuse, 0.64), vec3(0.00001));
-              float pigmentValue = dot(pigment, vec3(0.2126, 0.7152, 0.0722));
-              float glossWeight = mix(0.24, 0.75, smoothstep(0.01, 0.24, pigmentValue));
-              outgoingLight = diffuseCoat + (outgoingLight - totalDiffuse) * glossWeight;
-              // At grazing angles, concentrate direct gloss on exposed fiber tips.
-              float edge = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
-              float litTips = smoothstep(0.14, 0.48, hair.b) * smoothstep(0.26, 0.66, hair.a);
-              float rimGloss = mix(0.035, 0.95, litTips);
-              outgoingLight += (reflectedLight.directSpecular + sheenSpecularDirect)
-                * edge * edge * (rimGloss - glossWeight);
+              outgoingLight *= uDaylightTint;
               #include <opaque_fragment>
             `);
         };
@@ -1335,7 +1480,39 @@ export class FurShaderSystem {
     return classic;
   }
 
+  public setDaylightMinute(minute: number, instant: Date, sources = ALL_LIGHT_SOURCES, sky?: PreviewSky): void {
+    const next = DAYLIGHT.findIndex(stop => stop.minute > minute);
+    const a = DAYLIGHT[next - 1];
+    const b = DAYLIGHT[next];
+    const fraction = (minute - a.minute) / (b.minute - a.minute);
+    const t = fraction * fraction * (3 - 2 * fraction);
+    this.sunLight.color.lerpColors(a.key, b.key, t);
+    const observer = sky ? new Observer(sky.latitude, sky.longitude, 0) : BEIJING;
+    const sunVisibility = setCelestialDirection(this.sunLight, Body.Sun, instant, observer);
+    const moonVisibility = setCelestialDirection(this.moonLight, Body.Moon, instant, observer);
+    const sunStrength = THREE.MathUtils.lerp(a.strength, b.strength, t);
+    this.sunLight.intensity = sources.sun ? sunVisibility * sunStrength : 0;
+    this.moonLight.intensity = sources.moon && moonVisibility > 0
+      ? moonVisibility * moonlight.strength * Illumination(Body.Moon, instant).phase_fraction : 0;
+    (this.uniforms.uCelestialWeights.value as THREE.Vector2).set(
+      this.sunLight.intensity / sunStrength, this.moonLight.intensity / sunStrength);
+    this.portraitRim.color.lerpColors(a.rim, b.rim, t);
+    interpolateLightDirection(this.portraitRim, a.rimOrbit, b.rimOrbit, t);
+    this.portraitRim.intensity = sources.rim ? THREE.MathUtils.lerp(a.edge, b.edge, t) : 0;
+    (this.uniforms.uDaylightTint.value as THREE.Color).lerpColors(a.tint, b.tint, t);
+    this.reflectionIntensity = sources.environment ? THREE.MathUtils.lerp(a.reflection, b.reflection, t) : 0;
+    for (const detail of this.details.values()) detail.setEnvironmentIntensity(this.reflectionIntensity);
+    for (const pair of this.variants.values()) {
+      if (pair.physical) pair.physical.envMapIntensity = this.reflectionIntensity;
+    }
+  }
+
   public applyPalette(p: FurPalette3D, spots: CatSpot[] = []): void {
+    const key = JSON.stringify([p, spots]);
+    if (key !== this.paletteKey) {
+      this.paletteKey = key;
+      this.baseColorsDirty = true;
+    }
     const setColor = (key: string, hex: string) => {
       (this.uniforms[key].value as THREE.Color).set(hex);
     };

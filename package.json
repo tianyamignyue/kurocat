@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
+    "astronomy-engine": "^2.1.19",
     "three": "^0.187.0"
   },
   "devDependencies": {
