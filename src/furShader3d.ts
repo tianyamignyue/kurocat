@@ -11,42 +11,20 @@ export interface FurLightSources {
   selfShadow?: boolean;
   sun: boolean;
   moon: boolean;
-  rim: boolean;
   environment: boolean;
 }
-const ALL_LIGHT_SOURCES: FurLightSources = { sun: true, moon: true, rim: false, environment: true };
-// Keep each rim at least as far off the rear axis as the noon studio light.
-const MIN_RIM_X = 1.3;
-
-function lightOrbit(x: number, y: number, z: number): THREE.Spherical {
-  return new THREE.Spherical().setFromCartesianCoords(x, y, z);
-}
-
-function interpolateLightDirection(light: THREE.DirectionalLight, from: THREE.Spherical,
-  to: THREE.Spherical, t: number): void {
-  const { lerp } = THREE.MathUtils;
-  // Theta is signed around +Z. Interpolating across zero takes the front arc on side changes.
-  light.position.setFromSphericalCoords(lerp(from.radius, to.radius, t),
-    lerp(from.phi, to.phi, t), lerp(from.theta, to.theta, t));
-}
-
-// Interpolate colors in Three's linear working space. Noon uses the original studio rig.
-function portraitLight(x: number, rim: number, edge: number, tint: number) {
-  const rimX = -Math.sign(x) * Math.max(MIN_RIM_X, Math.abs(x) * (1.3 / 1.35));
-  return { rimOrbit: lightOrbit(rimX, -0.14, -1.65),
-    rim: new THREE.Color(rim), edge, tint: new THREE.Color(tint) };
-}
-const moonlight = portraitLight(1.05, 0x9dbaff, 3.1, 0xbfcfea);
-const daylight = portraitLight(-1.35, 0xcbdfff, 4.2, 0xffffff);
+const ALL_LIGHT_SOURCES: FurLightSources = { sun: true, moon: true, environment: true };
+const moonlight = new THREE.Color(0xbfcfea);
+const daylight = new THREE.Color(0xffffff);
 const DAYLIGHT = [
-  { minute: 0, ...moonlight },
-  { minute: 4 * 60, ...moonlight },
-  { minute: 6 * 60 + 30, ...portraitLight(-2.1, 0xb4c9ff, 3.4, 0xffefdc) },
-  { minute: 10 * 60, ...daylight },
-  { minute: 15 * 60, ...daylight },
-  { minute: 18 * 60, ...portraitLight(2.15, 0xd2dfec, 2.15, 0xffdbc8) },
-  { minute: 21 * 60, ...moonlight },
-  { minute: 24 * 60, ...moonlight },
+  { minute: 0, tint: moonlight },
+  { minute: 4 * 60, tint: moonlight },
+  { minute: 6 * 60 + 30, tint: new THREE.Color(0xffefdc) },
+  { minute: 10 * 60, tint: daylight },
+  { minute: 15 * 60, tint: daylight },
+  { minute: 18 * 60, tint: new THREE.Color(0xffdbc8) },
+  { minute: 21 * 60, tint: moonlight },
+  { minute: 24 * 60, tint: moonlight },
 ];
 
 export type RenderStyle3D = '3d' | '2d';
@@ -669,8 +647,6 @@ export class FurShaderSystem {
   private paletteKey = '';
   private readonly sunLight = new THREE.DirectionalLight();
   private readonly moonLight = new THREE.DirectionalLight(0xe3eafa);
-  private readonly portraitRim = new THREE.DirectionalLight();
-  private readonly portraitLights = new THREE.Group();
   private readonly celestialRig = new THREE.Group();
 
   public followShadowCenter(root: THREE.Vector3): void {
@@ -716,9 +692,9 @@ export class FurShaderSystem {
   public setPhysical(scene: THREE.Scene, enabled: boolean): boolean {
     if (this.physicalEnabled === enabled) return false;
     if (enabled) {
-      scene.add(this.portraitLights);
+      scene.add(this.celestialRig);
     } else {
-      this.portraitLights.removeFromParent();
+      this.celestialRig.removeFromParent();
     }
     const replacements = new Map<THREE.Material, THREE.Material>();
     for (const [classic, pair] of this.variants) {
@@ -789,7 +765,6 @@ export class FurShaderSystem {
   constructor() {
     this.sunLight.name = 'Portrait sun';
     this.moonLight.name = 'Portrait moon';
-    this.portraitRim.name = 'Portrait rim';
     this.celestialRig.scale.setScalar(6);
     for (const light of [this.sunLight, this.moonLight]) {
       this.celestialRig.add(light, light.target);
@@ -802,7 +777,6 @@ export class FurShaderSystem {
       shadow.normalBias = 0.008;
       shadow.bias = -0.0002;
     }
-    this.portraitLights.add(this.celestialRig, this.portraitRim);
     this.uniforms = {
       uDaylightTint: { value: new THREE.Color(0xffffff) },
       uSunDirection: { value: this.sunLight.position },
@@ -1608,9 +1582,6 @@ export class FurShaderSystem {
       for (const detail of this.details.values()) detail.setEnvironmentMap(this.skyMap);
       previous.dispose();
     }
-    this.portraitRim.color.lerpColors(a.rim, b.rim, t);
-    interpolateLightDirection(this.portraitRim, a.rimOrbit, b.rimOrbit, t);
-    this.portraitRim.intensity = sources.rim ? THREE.MathUtils.lerp(a.edge, b.edge, t) : 0;
     (this.uniforms.uDaylightTint.value as THREE.Color).lerpColors(a.tint, b.tint, t);
     this.appliedGain = -1;
     this.updateExposure();

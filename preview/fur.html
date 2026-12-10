@@ -47,7 +47,6 @@
             <strong id="light-label">毛皮光源</strong>
             <label><input id="sun-light" type="checkbox" checked>太阳光</label>
             <label><input id="moon-light" type="checkbox" checked>月光</label>
-            <label><input id="rim-light" type="checkbox">轮廓光</label>
             <label><input id="environment-light" type="checkbox" checked>环境光</label>
             <label><input id="self-shadow" type="checkbox" checked>投影与自阴影</label>
           </fieldset>
@@ -123,7 +122,6 @@
         frame.contentWindow.postMessage({ type: 'fur-comparison',
           sky, lightMinute: Number(clock.value),
           lights: { sun: document.querySelector('#sun-light').checked, moon: document.querySelector('#moon-light').checked,
-            rim: document.querySelector('#rim-light').checked,
             selfShadow: document.querySelector('#self-shadow').checked,
             environment: document.querySelector('#environment-light').checked },
           breed: breed.value, detail, azimuth: Number(angle.value), paused }, location.origin);
