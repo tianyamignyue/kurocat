@@ -1560,7 +1560,8 @@ export class FurShaderSystem {
     const daylightLux = sun + scatteredSun;
     const daylightWeight = daylightLux / (daylightLux + 4000);
     const adaptedLux = THREE.MathUtils.lerp(meterLux, 40960, daylightWeight);
-    this.targetEV = sky?.fixedEV ?? THREE.MathUtils.clamp(Math.log2(adaptedLux / 2.5), -5, 16);
+    const autoEV = THREE.MathUtils.clamp(Math.log2(adaptedLux / 2.5), -5, 16);
+    this.targetEV = sky?.fixedEV ?? autoEV;
     // A scrubbed or frozen preview must settle on the same reference exposure in one frame.
     if (!Number.isFinite(this.exposureEV) || sky) this.exposureEV = this.targetEV;
     this.sunLux = sources.sun ? sun : 0;
@@ -1581,9 +1582,14 @@ export class FurShaderSystem {
       * smoothstep(this.moonLux / Math.max(strongest, scatteredSun), 0.01, 0.1) : 0;
     // Three packs shadow casters first, preserving sun-before-moon order when both cast.
     this.desktopShadowWeights.value.set(this.sunLight.castShadow ? sunWeight : moonWeight, moonWeight);
-    // Keep a diffuse twilight floor and scale the bounce with the incident key.
-    // The preview can isolate this contribution by hiding the direct lights.
-    this.skyLux = sources.environment ? 0.20 * skyHorizontal + 0.28 * sun + 0.22 * moon : 0;
+    // Keep markings readable through twilight as the daylight meter adapts.
+    // Express the sky fill in lux so fixed exposures still respond normally.
+    const twilight = smoothstep(sunAltitude, -24, -10) * (1 - smoothstep(sunAltitude, 0, 12));
+    const diffuseLux = Math.max(0.20 * skyHorizontal, 0.16 * adaptedLux * twilight);
+    // A moonless night retains readable fur markings at automatic exposure.
+    // Convert the minimum fill to lux so manual exposure still scales it.
+    const minimumSkyLux = 0.24 * 2 ** autoEV;
+    this.skyLux = sources.environment ? Math.max(minimumSkyLux, diffuseLux + 0.28 * sun + 0.22 * moon) : 0;
     this.sunLight.color.setRGB(1, 0.52 + 0.46 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30),
       0.26 + 0.68 * THREE.MathUtils.smoothstep(sunAltitude, 0, 30));
     if (this.skyMap && this.mappedSun.distanceToSquared(this.sunLight.position) > 0.0003) {
