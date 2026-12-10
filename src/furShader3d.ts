@@ -658,6 +658,7 @@ export class FurShaderSystem {
 
   private bulbEnabled = false;
   private shadowsEnabled = true;
+  private readonly skyVariants = new Map<boolean, { map: THREE.DataTexture; diffuse: THREE.Color }>();
 
   public setBulbEnabled(enabled: boolean): void {
     if (this.bulbEnabled === enabled) return;
@@ -673,15 +674,25 @@ export class FurShaderSystem {
   }
 
   private refreshSkyMap(): void {
-    const previous = this.skyMap;
-    const map = makeSkyMap(this.mappedSun.copy(this.sunLight.position), this.diffuseSky,
-      this.bulbEnabled ? this.bulb.color : undefined);
+    if (this.mappedSun.distanceToSquared(this.sunLight.position) > 0.0003 || !this.skyVariants.size) {
+      for (const variant of this.skyVariants.values()) variant.map.dispose();
+      this.skyVariants.clear();
+      this.mappedSun.copy(this.sunLight.position);
+    }
+    let sky = this.skyVariants.get(this.bulbEnabled);
+    if (!sky) {
+      const diffuse = new THREE.Color();
+      const map = makeSkyMap(this.mappedSun, diffuse, this.bulbEnabled ? this.bulb.color : undefined);
+      sky = { map, diffuse };
+      this.skyVariants.set(this.bulbEnabled, sky);
+    }
+    this.diffuseSky.copy(sky.diffuse);
+    const map = sky.map;
     this.skyMap = map;
     for (const pair of this.variants.values()) if (pair.physical) pair.physical.envMap = map;
     for (const detail of this.details.values()) detail.setEnvironmentMap(map);
     this.partMaterials.setEnvironment(map, this.reflectionIntensity);
     this.desktopSkyLight.value.copy(this.diffuseSky).multiplyScalar(this.reflectionIntensity);
-    previous?.dispose();
   }
 
   public followShadowCenter(root: THREE.Vector3): void {
@@ -793,7 +804,8 @@ export class FurShaderSystem {
       pair.baseColor?.dispose();
     }
     this.variants.clear();
-    this.skyMap?.dispose();
+    for (const sky of this.skyVariants.values()) sky.map.dispose();
+    this.skyVariants.clear();
     this.sunLight.shadow.dispose();
     this.moonLight.shadow.dispose();
     this.bulb.shadow.dispose();
