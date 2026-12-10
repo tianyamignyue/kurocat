@@ -43,6 +43,8 @@
         <label><input id="closeup" type="checkbox" checked>近景</label>
         <label><input id="paused" type="checkbox">定格对比</label>
         <label><input id="dark" type="checkbox">深色背景</label>
+        <label>动作 <select id="action" disabled></select></label>
+        <button id="play-action" type="button" disabled>播放</button>
         <div class="lighting">
           <fieldset class="light-sources" aria-labelledby="light-label">
             <strong id="light-label">毛皮光源</strong>
@@ -90,6 +92,18 @@
         update();
       });
       const breed = document.querySelector('#breed');
+      const action = document.querySelector('#action');
+      const playAction = document.querySelector('#play-action');
+      function playSelectedAction() {
+        const paused = document.querySelector('#paused');
+        if (paused.checked) {
+          paused.checked = false;
+          update();
+        }
+        frame.contentWindow.postMessage({ type: 'fur-preview-action', action: action.value }, location.origin);
+      }
+      action.addEventListener('change', playSelectedAction);
+      playAction.addEventListener('click', playSelectedAction);
       const clock = document.querySelector('#light-time');
       const localTime = document.querySelector('#local-time');
       const clockLabel = document.querySelector('output[for="light-time"]');
@@ -138,7 +152,9 @@
       }
       clock.addEventListener('input', () => { localTime.checked = false; update(); });
       date.addEventListener('input', () => { localTime.checked = false; });
-      document.querySelector('nav').addEventListener('change', event => { if (event.target !== clock) update(); });
+      document.querySelector('nav').addEventListener('change', event => {
+        if (event.target !== clock && event.target !== action) update();
+      });
       displayClock();
       setInterval(() => { if (localTime.checked) update(); }, 15000);
       window.addEventListener('message', event => {
@@ -148,6 +164,8 @@
         breed.replaceChildren(...event.data.breeds.map(cat => new Option(cat.name, cat.id)));
         breed.value = selected;
         breed.disabled = false;
+        action.replaceChildren(...event.data.actions.map(name => new Option(name, name)));
+        action.disabled = playAction.disabled = false;
         update();
       });
     </script>

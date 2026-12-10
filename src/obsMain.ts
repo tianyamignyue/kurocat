@@ -168,9 +168,34 @@ const furComparison = params.get('preview') === '1' && params.get('detail') === 
 let previewDetail: FurDetailMode | 'classic' = 'shells';
 let previewAzimuth = 0;
 let previewPaused = false;
+const previewActions = new Map<string, (cat: KuroCatEngine3D) => void>([
+  ['伸懒腰', cat => cat.triggerStretchDemo()],
+  ['打哈欠', cat => cat.triggerYawnDemo()],
+  ['舔毛', cat => cat.triggerGroomDemo()],
+  ['踩奶', cat => cat.triggerKneadDemo()],
+  ['打瞌睡', cat => cat.triggerDozeDemo()],
+  ['睡觉', cat => cat.triggerSleepDemo()],
+  ['醒来', cat => cat.triggerWakeDemo()],
+  ['好奇', cat => cat.triggerCuriousDemo()],
+  ['开心', cat => cat.triggerHappyDemo()],
+  ['生气', cat => cat.triggerCrossDemo()],
+  ['碰鼻子', cat => cat.triggerBoopDemo()],
+  ['挠下巴', cat => cat.triggerChinScratchDemo()],
+  ['晕乎乎', cat => cat.triggerDizzyDemo()],
+  ['尾巴敲键', cat => cat.triggerTailPatDemo()],
+]);
 if (furComparison) {
   window.addEventListener('message', (event) => {
-    if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'fur-comparison') return;
+    if (event.origin !== location.origin || event.source !== parent) return;
+    if (event.data?.type === 'fur-preview-action') {
+      const play = previewActions.get(event.data.action);
+      if (engine3d && play && !previewPaused) {
+        engine3d.triggerWakeDemo();
+        play(engine3d);
+      }
+      return;
+    }
+    if (event.data?.type !== 'fur-comparison') return;
     const { breed, detail, paused, azimuth } = event.data;
     if (detail !== 'base' && detail !== 'fins' && detail !== 'shells' && detail !== 'classic') return;
     previewDetail = detail;
@@ -503,7 +528,7 @@ function syncObs3D(
       active3d = true;
       if (furComparison) {
         const breeds = catList.filter(cat => wantsObs3D(cat, 'fur')).map(({ id, name }) => ({ id, name }));
-        parent.postMessage({ type: 'fur-comparison-ready', breeds }, location.origin);
+        parent.postMessage({ type: 'fur-comparison-ready', breeds, actions: [...previewActions.keys()] }, location.origin);
       }
     }
     return;
