@@ -3660,11 +3660,13 @@ export class KuroCatEngine3D {
   }
 
   public setRenderStyle(style: RenderStyle3D, physicalFur = false, detail: FurDetailMode = 'base'): void {
-    this.backdrop.material.visible = physicalFur && style === '3d';
-    this.renderer.shadowMap.enabled = physicalFur && style === '3d';
-    const changed = this.furSystem.setPhysical(this.scene, physicalFur && style === '3d');
+    const pbr = physicalFur && style === '3d';
+    this.renderer.toneMapping = pbr ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    this.backdrop.material.visible = pbr;
+    this.renderer.shadowMap.enabled = pbr;
+    const changed = this.furSystem.setPhysical(this.scene, pbr);
     if (changed) this.wakeRendering();
-    const detailChanged = this.furSystem.setDetail(this.scene, physicalFur && style === '3d' ? detail : 'base');
+    const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base');
     if (detailChanged) this.wakeRendering();
     if ((changed || detailChanged) && this.renderer.shadowMap.enabled) this.scheduleShadowWarmup();
     if (this.renderStyle === style) return;
