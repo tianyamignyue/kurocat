@@ -223,6 +223,7 @@ export class FurDetail {
     if (this.coat.defines?.TAIL && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -2.8);
     if (this.coat.defines?.ARM && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -2.8);
     if (this.coat.defines?.EAR) return makeFins(geometry, -2);
+    if (this.coat.defines?.PAW) return makeFins(geometry, 2.2);
     return makeFins(geometry, 1.4);
   }
 
@@ -338,20 +339,26 @@ export class FurDetail {
           #elif defined(PAW)
             // Paws are unit spheres scaled separately along each axis.
             float top = smoothstep(0.22, 0.84, normal.y);
-            float pile = mix(0.058, 0.046, top) * smoothstep(-0.24, 0.08, p.y);
-            pile *= 0.58;
+            float pawScale = max(0.001, length(vec3(
+              length(modelMatrix[0].xyz),
+              length(modelMatrix[1].xyz),
+              length(modelMatrix[2].xyz)
+            )) * 0.57735);
+            float pile = mix(0.032, 0.024, top) * smoothstep(-0.24, 0.08, p.y) / pawScale;
           #elif defined(ARM) && !defined(LIMB_CAP)
             float shoulderPlush = 1.0 - smoothstep(0.0, 0.55, along);
             float armCoat = mix(0.75, 1.0, smoothstep(0.0, 0.22, along)) * (1.0 - smoothstep(0.80, 1.0, along));
             float pile = mix(0.036, 0.068, shoulderPlush) * mix(0.50, 1.0, 1.0 - smoothstep(0.78, 1.0, along));
           #elif defined(TAIL) && !defined(LIMB_CAP)
-            // Keep the coat flush at the root and blend into the rounded tip cap.
-            float tailCoat = smoothstep(0.04, 0.35, along) * (1.0 - smoothstep(0.86, 1.0, along));
+            // Keep the coat flush at the root and plush through the rounded tip.
+            float tailCoat = smoothstep(0.04, 0.35, along) * mix(1.0, 0.85, smoothstep(0.82, 1.0, along));
             float pile = mix(0.011, 0.034, tailCoat);
           #else
             float pile = 0.011;
             #ifdef ARM
               pile = mix(0.068, 0.012, step(0.5, along));
+            #elif defined(TAIL)
+              pile = 0.042;
             #endif
             #ifdef LIMB_CAP
               pile /= max(0.001, length(modelMatrix[0].xyz));
@@ -385,7 +392,7 @@ export class FurDetail {
             #elif defined(ARM) && !defined(LIMB_CAP)
               vFiberUv = uv * vec2(1.6, 1.8) - vec2(0.0, h * armCoat * 0.026);
             #elif defined(PAW)
-              vFiberUv = uv * vec2(1.8, 1.4);
+              vFiberUv = uv * vec2(2.2, 1.8);
             #endif
             vFiberUv.y -= h * 0.012;
           #endif
