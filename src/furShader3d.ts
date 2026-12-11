@@ -1582,8 +1582,10 @@ export class FurShaderSystem {
               diffuseColor.rgb *= texture2D(map, colorUv).rgb * (0.90 + 0.09 * furOrm.a);
               float facing = dot(normalize(vFurNormal), normalize(vViewPosition));
               float tipDepth = mix(0.15, 0.025, smoothstep(0.025, 0.60, tipsAtEdge));
-              // Fins supply the transparent fringe in layered modes. Their roots need a solid coat.
-              diffuseColor.a = mix(smoothstep(tipDepth - 0.12, tipDepth + 0.07, facing), 1.0, uLayeredCoat);
+              #if !defined(FUR_FIN) && !defined(FUR_SHELL)
+                // The layered renderer starts from opaque skin and its depth.
+                diffuseColor.a = mix(smoothstep(tipDepth - 0.12, tipDepth + 0.07, facing), 1.0, uLayeredCoat);
+              #endif
               if (diffuseColor.a < 0.005) discard;
             `)
             .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * furOrm.g;')
