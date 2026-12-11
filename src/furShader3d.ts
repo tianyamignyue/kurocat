@@ -1080,9 +1080,6 @@ export class FurShaderSystem {
         deformFur(localPos, localNrm);
         vFurNormal = normalize(normalMatrix * localNrm);
         vec4 mv = modelViewMatrix * vec4(localPos, 1.0);
-        #ifdef ARM
-          ${ARM_ROOT_PUSH_GLSL}
-        #endif
         vViewDir = normalize(-mv.xyz);
         gl_Position = projectionMatrix * mv;
       }
@@ -1539,16 +1536,7 @@ export class FurShaderSystem {
               #include <normal_vertex>
               vFurNormal = normalize(transformedNormal);
             `)
-            .replace('#include <begin_vertex>', 'vec3 transformed = furPosition;')
-            .replace('#include <project_vertex>', `
-              #include <project_vertex>
-              #ifdef ARM
-                vec4 mv = mvPosition;
-                ${ARM_ROOT_PUSH_GLSL}
-                mvPosition = mv;
-                gl_Position = projectionMatrix * mvPosition;
-              #endif
-            `);
+            .replace('#include <begin_vertex>', 'vec3 transformed = furPosition;');
           const sampleFurTile = `
             vec4 sampleFurTile(sampler2D tile, vec2 groomUv, float crown) {
               vec4 texel = texture2D(tile, groomUv);

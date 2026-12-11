@@ -341,8 +341,9 @@ export class FurDetail {
             float pile = mix(0.058, 0.046, top) * smoothstep(-0.24, 0.08, p.y);
             pile *= 0.58;
           #elif defined(ARM) && !defined(LIMB_CAP)
-            float armCoat = smoothstep(0.0, 0.28, along) * (1.0 - smoothstep(0.80, 1.0, along));
-            float pile = mix(0.0088, 0.022, armCoat);
+            float shoulderPlush = 1.0 - smoothstep(0.0, 0.45, along);
+            float armCoat = mix(0.65, 1.0, smoothstep(0.0, 0.22, along)) * (1.0 - smoothstep(0.80, 1.0, along));
+            float pile = mix(0.024, 0.036, shoulderPlush) * mix(0.45, 1.0, 1.0 - smoothstep(0.78, 1.0, along));
           #elif defined(TAIL) && !defined(LIMB_CAP)
             // Keep the coat flush at the root and blend into the rounded tip cap.
             float tailCoat = smoothstep(0.04, 0.35, along) * (1.0 - smoothstep(0.86, 1.0, along));
@@ -350,7 +351,7 @@ export class FurDetail {
           #else
             float pile = 0.011;
             #ifdef ARM
-              pile *= 0.80;
+              pile = mix(0.036, 0.010, step(0.5, along));
             #endif
             #ifdef LIMB_CAP
               pile /= max(0.001, length(modelMatrix[0].xyz));
@@ -407,6 +408,16 @@ export class FurDetail {
           vec3 growth = n + flow * 0.85;
           #ifdef CAT_BODY
             growth = mix(growth, 0.50 * n + flow * 2.6, crown);
+            // Flatten the belly pile under a tucked forearm before it intersects
+            // the sleeve of fur on the arm. Contact is tracked in body space.
+            if (p.y < 0.85 && p.z > 0.0) {
+              vec4 contact = p.x < 0.0 ? uContactLeft : uContactRight;
+              vec3 wrist = p.x < 0.0 ? uWristLeft : uWristRight;
+              vec3 axis = wrist - contact.xyz;
+              float t = clamp(dot(transformed - contact.xyz, axis) / max(dot(axis, axis), 0.0001), 0.0, 1.0);
+              float gap = length(transformed - (contact.xyz + t * axis));
+              pile *= mix(1.0, smoothstep(0.085, 0.17, gap), contact.w);
+            }
             // Comb the cheek pile down the surface. Radial tufts project as a
             // stack of horizontal strokes against the afternoon shadow.
             float cheek = smoothstep(1.22, 1.48, rest.y) * (1.0 - crown)

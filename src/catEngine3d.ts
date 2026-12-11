@@ -2245,8 +2245,8 @@ export class KuroCatEngine3D {
         limb,
         paw,
         tuckArc,
-        // Cozy mid-lower plush flank shoulder (matches approved 2D 0.65/±43 proportions — shorter, cuter arms!)
-        shoulderLocal: new THREE.Vector3(s * 0.54, 0.78, 0.22),
+        // Cozy upper-flank shoulder seated naturally on the chest contour
+        shoulderLocal: new THREE.Vector3(s * 0.56, 0.80, 0.31),
         shoulder: new THREE.Vector3(),
         c1: new THREE.Vector3(),
         c2: new THREE.Vector3(),
@@ -3091,7 +3091,7 @@ export class KuroCatEngine3D {
     const distance = Math.hypot(wrist.x - arm.s * 0.24, wrist.y - 0.16, wrist.z - 0.54);
     const contact = tuck * (1 - smoothstep(0.10, 0.32, distance));
     // Curve along the rounded flank while keeping the shoulder and paw anchored.
-    const bend = this.tmpArmOff.set(arm.s * 0.10, 0, 0.14)
+    const bend = this.tmpArmOff.set(arm.s * 0.09, 0, 0.18)
       .multiply(this.catRoot.scale).applyQuaternion(this.catRoot.quaternion);
     arm.c1.addScaledVector(bend, contact);
     arm.c2.addScaledVector(bend, 0.55 * contact);
@@ -7387,7 +7387,7 @@ export class KuroCatEngine3D {
     this.headMount.updateMatrixWorld(false);
     const privacyCover = smoothstep(0.05, 0.92, this.privacyClose) * peekCalm;
     if (pointing) {
-      this.attachLocal(this.tmpPawLocal.set(pointing.gesture !== 'point' ? -0.54 : 0.54, 0.78, 0.22), this.pointShoulder);
+      this.attachLocal(this.tmpPawLocal.set(pointing.gesture !== 'point' ? -0.56 : 0.56, 0.80, 0.31), this.pointShoulder);
       this.camera.getWorldDirection(this.pointNormal);
       this.pointPlane.setFromNormalAndCoplanarPoint(this.pointNormal, this.pointShoulder);
       this.raycaster.setFromCamera(this.pointNdc, this.camera);
