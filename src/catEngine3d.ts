@@ -570,7 +570,7 @@ const eyePaint = `
 
         col *= (1.0 - lidShadow);
 
-        // Specular catchlights (off on calm Black Cat for iconic KuroCat gaze; sparkles in Curious & light breeds!)
+        #ifndef PBR_EYE
         if (uShineAmt > 0.02) {
           float sAmt = clamp(uShineAmt, 0.0, 1.35);
           vec2 d1 = p - (uPupilCenter * 0.42 + vec2(-0.28, 0.32));
@@ -591,6 +591,7 @@ const eyePaint = `
           col = mix(col, vec3(1.0), hi * min(1.0, uShineAmt * 1.15));
         }
 
+        #endif
         // Hypnotic spinning Archimedean spiral eyes (蚊香眼 🌀) when shaken dizzy!
         if (uDizzy > 0.01) {
           float turns = 2.25;
@@ -667,7 +668,7 @@ function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): TH
         #include <colorspace_fragment>
       }
     `,
-  }), { key: 'eye', glsl: eyePaint, sample: 'paintEye(partUv * 2.0 - 1.0, 0.0)', masked: true });
+  }), { key: 'eye', glsl: '#define PBR_EYE\n' + eyePaint, sample: 'paintEye(partUv * 2.0 - 1.0, 0.0)', masked: true });
 }
 
 /**

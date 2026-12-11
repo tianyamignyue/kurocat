@@ -87,6 +87,11 @@ export class PetPartMaterials {
       alphaTest: source.transparent ? 0.008 : source.alphaTest,
       map: basic?.map ?? (paint ? null : uniforms?.uMap?.value ?? null),
     });
+    if (paint?.key === 'eye') {
+      physical.specularIntensity = 0;
+      physical.clearcoat = 0.65;
+      physical.clearcoatRoughness = 0.16;
+    }
     // Skin changes and LED animations update the same linear color in both modes.
     physical.color = basic?.color ?? uniforms?.uBase?.value ?? physical.color;
     if (basic && source.userData.emissiveIntensity) {
@@ -105,6 +110,14 @@ export class PetPartMaterials {
     physical.onBeforeCompile = shader => {
       shader.fragmentShader = contactSoftShadows(shader.fragmentShader);
       if (paint && custom) applyPaint(shader, paint, custom);
+      if (paint?.key === 'eye') {
+        // The iris follows the face patch. Only the reflective cornea has a domed normal.
+        shader.vertexShader = 'varying vec3 corneaNormal;\n' + shader.vertexShader.replace(
+          '#include <uv_vertex>', `#include <uv_vertex>
+          corneaNormal = normalMatrix * vec3((uv * 2.0 - 1.0) * 1.25, 1.0);`);
+        shader.fragmentShader = 'varying vec3 corneaNormal;\n' + shader.fragmentShader.replace(
+          '#include <clearcoat_normal_fragment_maps>', 'clearcoatNormal = normalize(corneaNormal);');
+      }
     };
     let depth: THREE.MeshDepthMaterial | undefined;
     if (paint?.masked || (source.transparent && basic?.map)) {
