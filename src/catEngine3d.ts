@@ -26,7 +26,7 @@ import { HandoverStage, type HandoverStageHost } from './handoverStage';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatPhase, type TreatStatusSnapshot } from './treatTypes';
 import { computeAnchoredScreenGaze, type ScreenGazeAnchorPoint } from './obsEyeAnchor';
 import { buildRoyalCrown3D, WEARABLE_CROWN_CALIBRATION } from './fishingCatches3d';
-import type { FurDetailMode } from './furVolume3d';
+import type { FiberLighting, FurDetailMode } from './furVolume3d';
 import {
   FurShaderSystem,
   resolveFurPalette3D,
@@ -3669,7 +3669,8 @@ export class KuroCatEngine3D {
     }
   }
 
-  public setRenderStyle(style: RenderStyle3D, physicalFur = false, detail: FurDetailMode = 'base'): void {
+  public setRenderStyle(style: RenderStyle3D, physicalFur = false, detail: FurDetailMode = 'base',
+    lighting: FiberLighting = 'fins'): void {
     const pbr = physicalFur && style === '3d';
     this.renderer.toneMapping = pbr ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     this.backdrop.material.visible = pbr;
@@ -3679,7 +3680,7 @@ export class KuroCatEngine3D {
       this.setPartRendering(pbr);
       this.wakeRendering();
     }
-    const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base');
+    const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base', lighting);
     if (detailChanged) this.wakeRendering();
     if (this.renderStyle === style) return;
     if (this.film) this.cancelHandover();

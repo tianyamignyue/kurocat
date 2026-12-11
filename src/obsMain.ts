@@ -25,7 +25,7 @@ import {
 import { isKeyboardLayoutId, normalizeKeyboardLayout, type KeyboardLayoutId } from './keyboardLayout';
 import { onLocaleLoaded, setActiveLocale } from './i18n';
 import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
-import type { FurDetailMode } from './furVolume3d';
+import type { FiberLighting, FurDetailMode } from './furVolume3d';
 import type { GamepadInputState } from './keyboard3d';
 import {
   DEFAULT_OBS_EYE_ANCHOR,
@@ -166,6 +166,7 @@ catAudio.setTypingSoundEnabled(false);
 const params = new URLSearchParams(window.location.search);
 const furComparison = params.get('preview') === '1' && params.get('detail') === 'compare';
 let previewDetail: FurDetailMode | 'classic' = 'shells';
+let previewFiberLighting: FiberLighting = 'fins';
 let previewAzimuth = 0;
 let previewPaused = false;
 const previewActions = new Map<string, (cat: KuroCatEngine3D) => void>([
@@ -199,6 +200,8 @@ if (furComparison) {
     const { breed, detail, paused, azimuth } = event.data;
     if (detail !== 'base' && detail !== 'fins' && detail !== 'shells' && detail !== 'classic') return;
     previewDetail = detail;
+    const lighting = event.data.fiberLighting;
+    previewFiberLighting = lighting === 'off' || lighting === 'outer' ? lighting : 'fins';
     if (breed !== overrideBreed && catList.some(cat => cat.id === breed && wantsObs3D(cat, 'fur'))) {
       overrideBreed = breed;
       applyState();
@@ -215,7 +218,7 @@ if (furComparison) {
       selfShadow: lights?.selfShadow !== false,
     }, sky);
     engine3d.setBulbEnabled(lights?.bulb === true);
-    engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail);
+    engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail, previewFiberLighting);
     if (!paused && (azimuth === 0 || azimuth === 35 || azimuth === -35) && azimuth !== previewAzimuth) {
       engine3d.addOrbitDelta(azimuth - previewAzimuth, 0);
       previewAzimuth = azimuth;
@@ -498,7 +501,8 @@ function syncObs3D(
   if (engine3d) {
     engine3d.showKeyBubbles = showBubbles;
     if (furComparison) {
-      engine3d.setRenderStyle('3d', previewDetail !== 'classic', previewDetail === 'classic' ? 'base' : previewDetail);
+      engine3d.setRenderStyle('3d', previewDetail !== 'classic', previewDetail === 'classic' ? 'base' : previewDetail,
+        previewFiberLighting);
     } else {
       apply3DRenderMode(engine3d, mode);
     }

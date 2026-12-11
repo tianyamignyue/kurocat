@@ -3,7 +3,7 @@ import { PetPartMaterials } from './petPartMaterials';
 import { contactSoftShadows, shadowFar, shadowHalfWidth, shadowNear } from './contactSoftShadows';
 import { Body, Equator, Horizon, Illumination, Observer } from 'astronomy-engine';
 import { FurBaseColorMap } from './furBaseColorMap';
-import { FurDetail, FurDetailTiles, type FurDetailMode } from './furVolume3d';
+import { FurDetail, FurDetailTiles, type FiberLighting, type FurDetailMode } from './furVolume3d';
 import type { CatSkinConfig, CatSpot } from './catSkins';
 
 const MAX_CUSTOM_SPOTS = 16;
@@ -731,9 +731,10 @@ export class FurShaderSystem {
   private readonly detailTiles = new FurDetailTiles();
   private readonly details = new Map<THREE.Mesh, FurDetail>();
   private detailMode: FurDetailMode = 'base';
+  private fiberLighting: FiberLighting = 'fins';
 
-  public setDetail(scene: THREE.Scene, mode: FurDetailMode): boolean {
-    if (mode === this.detailMode) return false;
+  public setDetail(scene: THREE.Scene, mode: FurDetailMode, lighting: FiberLighting): boolean {
+    if (mode === this.detailMode && lighting === this.fiberLighting) return false;
     if (this.physicalEnabled && !this.details.size && mode !== 'base') {
       const coats = new Set<THREE.Material>();
       for (const pair of this.variants.values()) {
@@ -747,9 +748,10 @@ export class FurShaderSystem {
         }
       }
     }
-    for (const detail of this.details.values()) detail.setMode(mode);
+    for (const detail of this.details.values()) detail.setMode(mode, lighting);
     this.uniforms.uLayeredCoat.value = mode === 'base' ? 0 : 1;
     this.detailMode = mode;
+    this.fiberLighting = lighting;
     return true;
   }
 

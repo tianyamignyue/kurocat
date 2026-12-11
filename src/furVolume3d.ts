@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 export type FurDetailMode = 'base' | 'fins' | 'shells';
+export type FiberLighting = 'off' | 'fins' | 'outer';
 
 const shellDepths = [0.125, 0.375, 0.625, 0.875];
 const undercoatHeight = 0.55;
@@ -225,7 +226,7 @@ export class FurDetail {
     return makeFins(geometry, 1.4);
   }
 
-  setMode(mode: FurDetailMode): void {
+  setMode(mode: FurDetailMode, lighting: FiberLighting): void {
     if (!this.fins.visible && mode !== 'base') this.strips.sync();
     this.fins.visible = mode !== 'base';
     if (mode === 'shells' && !this.shells) {
@@ -240,6 +241,16 @@ export class FurDetail {
       this.shells = mesh;
     }
     if (this.shells) this.shells.visible = mode === 'shells';
+    this.setFiberHighlight(this.fins.material, lighting !== 'off');
+    if (this.shells) this.setFiberHighlight(this.shells.material, lighting === 'outer');
+  }
+
+  private setFiberHighlight(material: THREE.MeshPhysicalMaterial, enabled: boolean): void {
+    const defines = material.defines ??= {};
+    if (!!defines.FIBER_HIGHLIGHT === enabled) return;
+    if (enabled) defines.FIBER_HIGHLIGHT = 1;
+    else delete defines.FIBER_HIGHLIGHT;
+    material.needsUpdate = true;
   }
 
   private shellGeometry(): THREE.BufferGeometry {
@@ -297,6 +308,9 @@ export class FurDetail {
         varying vec2 vFiberUv;
         #if defined(CAT_BODY) && defined(FUR_FIN)
           varying vec3 vFinNormal;
+        #endif
+        #if defined(FIBER_HIGHLIGHT) && defined(FUR_FIN)
+          varying vec3 vFiberGrowth;
         #endif
         #ifdef FUR_SHELL
           varying float vDepth;
@@ -411,6 +425,9 @@ export class FurDetail {
             deformFur(unused, growth);
           #endif
           transformed += 0.68 * pile * h * growth;
+          #if defined(FIBER_HIGHLIGHT) && defined(FUR_FIN)
+            vFiberGrowth = mat3(modelViewMatrix) * growth;
+          #endif
         }
         #include <morphtarget_vertex>
       `);
@@ -447,6 +464,40 @@ export class FurDetail {
           if (alpha < 0.012) discard;
           diffuseColor.a *= alpha;
         `);
+      if (mat.defines?.FIBER_HIGHLIGHT) {
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <lights_physical_pars_fragment>', `
+            #include <lights_physical_pars_fragment>
+            vec3 fiberDirection;
+            float fiberWeight;
+            void fiberDirect(IncidentLight light, vec3 pos, vec3 n, vec3 viewDir,
+              vec3 coatNormal, PhysicalMaterial surface, inout ReflectedLight reflected) {
+              vec3 before = reflected.directSpecular;
+              RE_Direct_Physical(light, pos, n, viewDir, coatNormal, surface, reflected);
+              if (fiberWeight > 0.0) {
+                vec3 h = light.direction + viewDir;
+                float th = dot(fiberDirection, h) * inversesqrt(max(dot(h, h), 1e-6));
+                // Single broad Kajiya–Kay lobe: sin(T,H)^24.
+                float lobe = pow(max(0.0, 1.0 - th * th), 12.0);
+                vec3 fiber = light.color * max(dot(n, light.direction), 0.0) * surface.specularColor * lobe;
+                reflected.directSpecular = mix(reflected.directSpecular, before + fiber, fiberWeight);
+              }
+            }
+            #undef RE_Direct
+            #define RE_Direct fiberDirect
+          `)
+          .replace('#include <lights_fragment_begin>', `
+            #ifdef FUR_FIN
+              fiberDirection = normalize(vFiberGrowth);
+              fiberWeight = 0.45 * sampleCoverage * smoothstep(0.05, 0.45, vFiberUv.y);
+            #else
+              // Shell fibers follow the groomed texture V axis. Only the outer slice gleams.
+              fiberDirection = tbn[1];
+              fiberWeight = 0.32 * step(0.8, vDepth) * smoothstep(0.25, 0.85, density);
+            #endif
+            #include <lights_fragment_begin>
+          `);
+      }
       if (fin) {
         // Both sides of a strip shade with the outward coat normal and tangent.
         shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', `
