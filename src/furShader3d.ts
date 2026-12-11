@@ -1462,6 +1462,8 @@ export class FurShaderSystem {
         const maps = this.fiberMaps!;
         const material = new THREE.MeshPhysicalMaterial({
           transparent: true,
+          // Use the light-facing coat surface so grazing light cannot slip under overlapping limbs.
+          shadowSide: THREE.FrontSide,
           map: baseColor, normalMap: maps.normal,
           aoMap: maps.orm, roughnessMap: maps.orm, metalnessMap: maps.orm,
           metalness: 1, roughness: 1, specularIntensity: 0.82,
