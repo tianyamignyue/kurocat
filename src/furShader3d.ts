@@ -654,6 +654,33 @@ export class FurShaderSystem {
   private readonly moonLight = new THREE.DirectionalLight(0xe3eafa);
   private readonly celestialRig = new THREE.Group();
   private readonly bulb = new THREE.PointLight(0xffad64, 1, 0, 2);
+  private readonly eyePosition = new THREE.Vector3();
+  private readonly eyeRay = new THREE.Vector3();
+  private readonly eyeRotation = new THREE.Quaternion();
+  private readonly eyeLights = [this.sunLight, this.moonLight, this.bulb] as const;
+
+  public sampleEyeLighting(eye: THREE.Mesh): number {
+    eye.getWorldQuaternion(this.eyeRotation).invert();
+    this.eyePosition.copy(eye.geometry.boundingSphere!.center).applyMatrix4(eye.matrixWorld);
+    let illuminance = this.skyLux / this.bulbReferenceGain;
+    for (const light of this.eyeLights) {
+      const ray = this.eyeRay;
+      let strength = light.intensity;
+      if (light === this.bulb) {
+        light.getWorldPosition(ray).sub(this.eyePosition);
+        strength /= Math.max(0.01, ray.lengthSq());
+        ray.normalize();
+      } else {
+        ray.copy(light.position);
+      }
+      ray.applyQuaternion(this.eyeRotation);
+      const facing = THREE.MathUtils.smoothstep(ray.z, -0.45, 0.35);
+      const incident = strength * facing;
+      // Pupil size responds to incident light before camera exposure.
+      illuminance += incident / Math.max(1e-9, this.appliedGain * this.bulbReferenceGain);
+    }
+    return THREE.MathUtils.lerp(1.55, 0.48, illuminance / (1 + illuminance));
+  }
   private bulbReferenceGain = 1;
 
   private bulbEnabled = false;

@@ -505,6 +505,9 @@ const eyePaint = `
       uniform float uDizzyPhase;
       uniform float uShineAmt;
       uniform float uLimbalAmt;
+      #ifdef PBR_EYE
+        uniform float uPupilWidth;
+      #endif
 
       vec4 paintEye(vec2 vEye, float sculpt) {
         // Apply KuroCat's subtle cheeky outward eye tilt
@@ -547,7 +550,13 @@ const eyePaint = `
         col = mix(col, col * 0.50 + vec3(0.01), limbal * uLimbalAmt);
 
         // Crisp analytical pupil strictly clipped inside iris boundary (oval / round / sharp cat slit / dot / star)
-        vec2 pd = (p - uPupilCenter) / max(uPupilRad, vec2(0.05));
+        vec2 pupilRad = uPupilRad;
+        vec2 pupilCenter = uPupilCenter;
+        #ifdef PBR_EYE
+          pupilRad.x = min(0.90, pupilRad.x * uPupilWidth);
+          pupilCenter.x = clamp(pupilCenter.x, pupilRad.x - 1.0, 1.0 - pupilRad.x);
+        #endif
+        vec2 pd = (p - pupilCenter) / max(pupilRad, vec2(0.05));
         float pr;
         if (uPupilShape > 1.5 && uPupilShape < 2.5) {
           // Sharp vertical feline slit
@@ -633,6 +642,7 @@ function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): TH
       uLashCol: { value: new THREE.Color('#0b0c10') },
       uPupilCenter: { value: new THREE.Vector2(0, 0) },
       uPupilRad: { value: new THREE.Vector2(0.43, 0.67) },
+      uPupilWidth: { value: 1 },
       uPupilShape: { value: 0 },
       uCross: { value: 0 },
       uRestSquint: { value: 0 },
@@ -3207,6 +3217,12 @@ export class KuroCatEngine3D {
       }
       const localMinute = this.previewLightMinute ?? instant.getHours() * 60 + instant.getMinutes();
       this.furSystem.setDaylightMinute(localMinute, instant, this.previewLightSources, this.previewSky);
+    }
+    if (this.renderer.shadowMap.enabled) {
+      for (const eye of this.eyes) {
+        const uniforms = eye.mat.uniforms;
+        uniforms.uPupilWidth.value = this.furSystem.sampleEyeLighting(eye.mesh);
+      }
     }
   }
 
