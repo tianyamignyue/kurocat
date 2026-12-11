@@ -221,7 +221,7 @@ export class FurDetail {
     if (this.coat.defines?.CAT_BODY) return makeFins(geometry, 8);
     // The side-view hairs lean toward decreasing U. Point them toward the tail tip.
     if (this.coat.defines?.TAIL && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -2.8);
-    if (this.coat.defines?.ARM && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -1.4);
+    if (this.coat.defines?.ARM && !(geometry instanceof THREE.SphereGeometry)) return makeFins(geometry, -2.8);
     if (this.coat.defines?.EAR) return makeFins(geometry, -2);
     return makeFins(geometry, 1.4);
   }
@@ -341,9 +341,9 @@ export class FurDetail {
             float pile = mix(0.058, 0.046, top) * smoothstep(-0.24, 0.08, p.y);
             pile *= 0.58;
           #elif defined(ARM) && !defined(LIMB_CAP)
-            float shoulderPlush = 1.0 - smoothstep(0.0, 0.45, along);
-            float armCoat = mix(0.65, 1.0, smoothstep(0.0, 0.22, along)) * (1.0 - smoothstep(0.80, 1.0, along));
-            float pile = mix(0.024, 0.036, shoulderPlush) * mix(0.45, 1.0, 1.0 - smoothstep(0.78, 1.0, along));
+            float shoulderPlush = 1.0 - smoothstep(0.0, 0.55, along);
+            float armCoat = mix(0.75, 1.0, smoothstep(0.0, 0.22, along)) * (1.0 - smoothstep(0.80, 1.0, along));
+            float pile = mix(0.036, 0.068, shoulderPlush) * mix(0.50, 1.0, 1.0 - smoothstep(0.78, 1.0, along));
           #elif defined(TAIL) && !defined(LIMB_CAP)
             // Keep the coat flush at the root and blend into the rounded tip cap.
             float tailCoat = smoothstep(0.04, 0.35, along) * (1.0 - smoothstep(0.86, 1.0, along));
@@ -351,7 +351,7 @@ export class FurDetail {
           #else
             float pile = 0.011;
             #ifdef ARM
-              pile = mix(0.036, 0.010, step(0.5, along));
+              pile = mix(0.068, 0.012, step(0.5, along));
             #endif
             #ifdef LIMB_CAP
               pile /= max(0.001, length(modelMatrix[0].xyz));
@@ -361,6 +361,9 @@ export class FurDetail {
           #ifdef CAT_BODY
             pile *= 2.10 + 0.52 * sin(dot(rest, vec3(39.0, 27.0, 13.0)))
               * sin(dot(rest, vec3(-18.0, 43.0, 24.0)));
+          #elif defined(ARM) && !defined(LIMB_CAP)
+            float armAngle = 6.2831853 * uv.x;
+            pile *= 1.0 + 0.22 * sin(armAngle * 3.0 + along * 18.0) * sin(armAngle * 5.0 - along * 11.0);
           #elif defined(TAIL) && !defined(LIMB_CAP)
             pile *= mix(1.0, 1.65, tailCoat);
           #endif
@@ -397,6 +400,9 @@ export class FurDetail {
             down = vec3(0, 0, 1);
           #elif defined(ARM) || defined(TAIL)
             down = vec3(0);
+            #ifdef ARM
+              down = vec3(0, -0.75, 0);
+            #endif
             #if defined(TAIL) && defined(FUR_FIN) && !defined(LIMB_CAP)
               // Fin tangents follow the circumference of the animated tube.
               down = cross(n, tangent.xyz) * tailCoat;
