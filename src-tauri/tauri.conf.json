@@ -67,7 +67,7 @@
       }
     },
     "macOS": {
-      "bundleVersion": "5020401",
+      "bundleVersion": "5020402",
       "minimumSystemVersion": "10.15"
     },
     "linux": {

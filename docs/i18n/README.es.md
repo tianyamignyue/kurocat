@@ -4,7 +4,7 @@
 
 Un gato de escritorio transparente que reacciona al teclado y al ratón y muestra el progreso de cada sesión de programación con IA.
 
-## V5.2.4_r01
+## V5.2.4_r02
 
 Selecciona **Pelaje** en el escritorio o en OBS. La posición del sol y de la luna se calcula con la hora actual y las coordenadas de Pekín. Al atardecer se dilatan las pupilas y cambian las sombras del teclado y del ratón. De noche, pulsa la bombilla en el escritorio para encender la luz. Se apaga al amanecer.
 
@@ -16,7 +16,7 @@ Al cambiar el pelaje o quitar una textura personalizada, se conserva la iluminac
 
 La barra de Codex ahora muestra el proyecto y la acción en curso. Si el cliente los envía, también muestra el resultado, la duración o el código de salida. Las sesiones son de ejemplo.
 
-| Acciones y resultados de Codex · V5.2.4_r01 | Sesiones de IA en paralelo · V5.1.9_r01 |
+| Acciones y resultados de Codex · V5.2.4_r02 | Sesiones de IA en paralelo · V5.1.9_r01 |
 | :---: | :---: |
 | [![Acciones y resultados de Codex](../betacat-codex.gif)](../betacat-codex.gif) | [![Sesiones de IA en paralelo](../betacat-sessions.gif)](../betacat-sessions.gif) |
 

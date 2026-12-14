@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "betacat-kylin"
-version = "5.2.4+01"
+version = "5.2.4+02"
 dependencies = [
  "cc",
  "pkg-config",

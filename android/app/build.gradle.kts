@@ -13,8 +13,8 @@ android {
         applicationId = "com.betacat.pet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5020401
-        versionName = "V5.2.4_r01"
+        versionCode = 5020402
+        versionName = "V5.2.4_r02"
     }
 
     val signingPropsFile = File("${System.getProperty("user.home")}/.betacat-android/signing.properties")

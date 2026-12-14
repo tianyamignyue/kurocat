@@ -4,7 +4,7 @@
 
 Um gato de mesa transparente que reage ao teclado e ao mouse e mostra o progresso de cada sessão de programação com IA.
 
-## V5.2.4_r01
+## V5.2.4_r02
 
 Selecione **Pelagem** na área de trabalho ou no OBS. A posição do Sol e da Lua acompanha a hora atual nas coordenadas de Pequim. Ao anoitecer, as pupilas se dilatam e as sombras do teclado e do mouse mudam. À noite, clique na lâmpada na área de trabalho para acender a luz. Ela se apaga ao amanhecer.
 
@@ -16,7 +16,7 @@ Ao trocar a pelagem ou remover uma textura personalizada, a iluminação do modo
 
 A barra do Codex agora mostra o projeto e a ação em andamento. Quando o cliente fornece os dados, também aparecem o resultado, a duração ou o código de saída. As sessões são exemplos.
 
-| Ações e resultados do Codex · V5.2.4_r01 | Sessões de IA em paralelo · V5.1.9_r01 |
+| Ações e resultados do Codex · V5.2.4_r02 | Sessões de IA em paralelo · V5.1.9_r01 |
 | :---: | :---: |
 | [![Ações e resultados do Codex](../betacat-codex.gif)](../betacat-codex.gif) | [![Sessões de IA em paralelo](../betacat-sessions.gif)](../betacat-sessions.gif) |
 

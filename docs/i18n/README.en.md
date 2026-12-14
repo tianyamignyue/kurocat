@@ -4,7 +4,7 @@
 
 A transparent desktop cat that reacts to your keyboard and mouse and shows what each AI coding session is doing.
 
-## V5.2.4_r01
+## V5.2.4_r02
 
 Choose **Fur** on the desktop or in OBS. The sun and moon follow the current time at Beijing’s coordinates. Watch the pupils widen at dusk and the shadows move across the keyboard. After sunset, click the bulb on the desktop to light the cat and its accessories. It switches off at sunrise.
 
@@ -16,7 +16,7 @@ Changing coats or removing a custom texture now preserves the lighting of the ac
 
 The Codex bar now shows the project and current action. When available, it also shows the result, duration or exit code. The examples below use sample sessions.
 
-| Codex actions and results · V5.2.4_r01 | AI sessions in parallel · V5.1.9_r01 |
+| Codex actions and results · V5.2.4_r02 | AI sessions in parallel · V5.1.9_r01 |
 | :---: | :---: |
 | [![Codex actions and results](../betacat-codex.gif)](../betacat-codex.gif) | [![AI sessions in parallel](../betacat-sessions.gif)](../betacat-sessions.gif) |
 

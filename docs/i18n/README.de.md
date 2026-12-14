@@ -4,7 +4,7 @@
 
 Eine transparente Desktop-Katze reagiert auf Tastatur und Maus und zeigt den Fortschritt einzelner KI-Programmiersitzungen an.
 
-## V5.2.4_r01
+## V5.2.4_r02
 
 Wähle auf dem Desktop oder in OBS **Fell**. Der Sonnen- und Mondstand richtet sich nach der aktuellen Uhrzeit und den Koordinaten Pekings. Abends weiten sich die Pupillen und die Schatten auf Tastatur und Maus wandern. Nach Sonnenuntergang schaltest du das Licht über die Glühbirne rechts oben auf dem Desktop ein. Bei Sonnenaufgang erlischt es automatisch.
 
@@ -16,7 +16,7 @@ Beim Wechsel der Fellzeichnung oder Entfernen einer eigenen Textur bleibt die Be
 
 Die Codex-Leiste zeigt jetzt das Projekt und die aktuelle Aktion an. Je nach Rückmeldung des Clients erscheinen auch Ergebnis, Dauer oder Exitcode. Die Aufnahmen zeigen Beispielsitzungen.
 
-| Codex-Aktionen und Ergebnisse · V5.2.4_r01 | Parallele KI-Sitzungen · V5.1.9_r01 |
+| Codex-Aktionen und Ergebnisse · V5.2.4_r02 | Parallele KI-Sitzungen · V5.1.9_r01 |
 | :---: | :---: |
 | [![Codex-Aktionen und Ergebnisse](../betacat-codex.gif)](../betacat-codex.gif) | [![Parallele KI-Sitzungen](../betacat-sessions.gif)](../betacat-sessions.gif) |
 

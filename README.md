@@ -6,7 +6,7 @@ BetaCat 是一只透明置顶的桌面猫，基于 [KuroCat](https://github.com/
 
 [English](docs/i18n/README.en.md) · [繁體中文](docs/i18n/README.zh-TW.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Português](docs/i18n/README.pt-BR.md) · [Русский](docs/i18n/README.ru.md) · [Deutsch](docs/i18n/README.de.md)
 
-## V5.2.4_r01 · 昼夜光照与 Codex 操作详情
+## V5.2.4_r02 · 昼夜光照与 Codex 操作详情
 
 右键点击桌宠，将「渲染模式」设为**绒毛**。白天，影子跟着太阳移动。入夜后，猫咪的瞳孔逐渐放大，嘴边和胸前的白毛也暗了下来。点一下右上角的灯泡，猫脸、键盘和鼠标会一起被暖光照亮。日出时灯会自动关闭，图标也会隐藏。
 
@@ -32,7 +32,7 @@ BetaCat 是一只透明置顶的桌面猫，基于 [KuroCat](https://github.com/
 
 ## V5.1.9_r01 · 猫爪、尾巴和任务条
 
-下面两段用 V5.2.4_r01 的绒毛模式展示上一版加入的动作。留意黑猫用尾巴敲 Insert、伸爪操作鼠标，以及收线后用双爪捧鱼的瞬间。
+下面两段用 V5.2.4_r02 的绒毛模式展示上一版加入的动作。留意黑猫用尾巴敲 Insert、伸爪操作鼠标，以及收线后用双爪捧鱼的瞬间。
 
 | 87 键 TKL · 前爪和尾巴分工 | 钓鱼 · 握竿、摇轮、捧鱼 |
 | :---: | :---: |
@@ -71,6 +71,8 @@ npm run tauri:dev
 
 ## 版本与来源
 
-**V5.2.4_r01** 中的 `5.2.4` 是 KuroCat 上游版本，`r01` 是 BetaCat 在该版本上的第一次修订。同一基线的下一次修订为 `V5.2.4_r02`。运行 `npm run tauri:build` 可生成当前平台的安装包。桌宠只从 [BetaCat 发布页](https://github.com/tianyamignyue/kurocat/releases) 检查正式版更新。
+**V5.2.4_r02** 中的 `5.2.4` 是 KuroCat 上游版本，`r02` 表示这是 BetaCat 的第 2 个正式版本。每发布一个正式版，编号就加 1，上游升级时也不重置。例如，上一版是 `V5.1.9_r01`，本次是 `V5.2.4_r02`，下一版无论沿用还是升级上游，编号都是 `r03`。
+
+运行 `npm run tauri:build` 可生成当前平台的安装包。桌宠只从 [BetaCat 发布页](https://github.com/tianyamignyue/kurocat/releases) 检查正式版更新。
 
 钢琴演奏、节奏模式、水族箱、技能广场、皮肤广场和阿拉伯语界面来自本次同步的 [KuroCat 上游版本](https://github.com/qianyiai/KuroCat/blob/9c36c2280d9a8015676aabfae67f3facd1123a65/README.md)，功能说明和贡献者名单见原项目。BetaCat 沿用 [MIT 许可证](LICENSE)。
