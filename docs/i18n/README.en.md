@@ -4,6 +4,10 @@
 
 A transparent desktop cat that reacts to your keyboard and mouse and shows what each AI coding session is doing.
 
+## V5.2.4_r01
+
+This build adds piano and rhythm modes, an aquarium, community skills and skins, and an Arabic interface. For features and credits, see [KuroCat](https://github.com/qianyiai/KuroCat/blob/9c36c2280d9a8015676aabfae67f3facd1123a65/docs/i18n/README.en.md).
+
 ## What changed in V5.1.9_r01
 
 - Each AI session gets a named status bar. The cat points at updates and sweeps the bars away. Automatic typing can be toggled independently.

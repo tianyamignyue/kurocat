@@ -26,7 +26,19 @@ export interface DaFeiYuLayout {
   is108: boolean;
   keyboardLayout?: KeyboardLayoutId;
   pointing?: PointingSample | null;
+  keyboardOrientation?: 'cat' | 'viewer';
   peekAmount?: number;
+  thinkingAmt?: number;
+  thinkingPhase?: number;
+  gamepadActive?: boolean;
+  gamepadLeftHand?: { x: number; y: number } | null;
+  gamepadRightHand?: { x: number; y: number } | null;
+  gamepadTailTarget?: { x: number; y: number } | null;
+  gamepadTailKey?: string;
+  gamepadStickX?: number;
+  gamepadStickY?: number;
+  gamepadInputLive?: boolean;
+  gamepadLastInputAt?: number;
 }
 
 export interface DaFeiYuFishingPose {
@@ -142,6 +154,8 @@ export class DaFeiYuRenderer {
   // Live2D eye gaze offset in native 224x278 sprite pixel coordinates
   private eyeGazeX = 0;
   private eyeGazeY = 0;
+  private eyeGazeTargetX = 0;
+  private eyeGazeTargetY = 0;
 
   private bodyShiftX = 0;
   private bodyShiftVel = 0;
@@ -150,7 +164,19 @@ export class DaFeiYuRenderer {
   private bodyTiltVel = 0;
   private bodyTiltTarget = 0;
   private bodyDiveY = 0;
+  private bodyDiveTarget = 0;
   private bodyBob = 0;
+  private leftHandTargetX = 155;
+  private leftHandTargetY = 312;
+  private rightHandTargetX = 235;
+  private rightHandTargetY = 312;
+  private handsInitialized = false;
+  private lastLayoutKey = '';
+  private lastIsPeeking = false;
+  private lastPrivacyMode = false;
+  private lastThinkAmt = 0;
+  private gpTailWasActive = false;
+  private gpTailLastKey = '';
 
   private leftHand: HandState = {
     x: 155,
@@ -378,12 +404,14 @@ export class DaFeiYuRenderer {
     const isHappy = !layout.privacyMode && layout.petEnergy > 0.25;
     const isTyping =
       !layout.privacyMode &&
+      !layout.gamepadActive &&
       (now - this.lastKeyAt < 550 ||
         this.tail.heldVks.size > 0 ||
         this.leftHand.heldVks.size > 0 ||
         this.rightHand.heldVks.size > 0);
     const mouseMode =
       !layout.privacyMode &&
+      !layout.gamepadActive &&
       !isHappy &&
       (layout.mouseLeft || layout.mouseRight || now - layout.mouseActiveAt < 900);
 
@@ -446,12 +474,22 @@ export class DaFeiYuRenderer {
 
     const peekAmt = Math.max(0, Math.min(1, layout.peekAmount ?? 0));
     const isPeeking = peekAmt > 0.08;
+    const gamepadMode = Boolean(layout.gamepadActive) && !layout.privacyMode && !isHappy && !isPeeking;
+    this.lastIsPeeking = isPeeking;
+    this.lastPrivacyMode = layout.privacyMode;
+    const thinkAmt =
+      !layout.privacyMode && !isHappy && !isPeeking && !mouseMode && !isTyping && !gamepadMode
+        ? Math.max(0, Math.min(1, layout.thinkingAmt ?? 0))
+        : 0;
+    const thinkPhase = layout.thinkingPhase ?? 0;
+    this.lastThinkAmt = thinkAmt;
 
     // 2) Body spring physics
     if (isPeeking) {
       // Keep head cleanly anchored on the peek pivot (no off-center mouse-lean shift or typing dive)
       this.bodyShiftTarget = 0;
       this.bodyTiltTarget = Math.sin(now * 0.0026) * 0.025;
+      this.bodyDiveTarget = 0;
       this.bodyDiveY *= Math.exp(-10 * dt);
     } else if (layout.privacyMode) {
       this.bodyShiftTarget = 0;
@@ -459,27 +497,48 @@ export class DaFeiYuRenderer {
         Math.sin(now * 0.0042) * 0.032 +
         (now - layout.privacyTypingAt < 240 ? Math.sin(now * 0.04) * 0.024 : 0);
       this.bodyTiltTarget = shySway;
+      this.bodyDiveTarget = 0;
       this.bodyDiveY *= Math.exp(-9 * dt);
+    } else if (gamepadMode) {
+      const gx = Math.max(-1, Math.min(1, layout.gamepadStickX ?? 0));
+      this.bodyShiftTarget = gx * 10;
+      this.bodyTiltTarget = gx * 0.075;
+      this.bodyDiveTarget = 10;
+      this.bodyDiveY += (10 - this.bodyDiveY) * (1 - Math.exp(-10 * dt));
     } else if (mouseMode) {
       const baseShift = metrics.mouseShiftIdle;
       this.bodyShiftTarget = baseShift + (layout.mouseNX - 0.5) * 12;
       this.bodyTiltTarget = -0.10;
+      this.bodyDiveTarget = 8;
       this.bodyDiveY += (8 - this.bodyDiveY) * (1 - Math.exp(-10 * dt));
+    } else if (thinkAmt > 0.005) {
+      this.bodyShiftTarget = 0;
+      this.bodyTiltTarget = (0.085 + Math.sin(thinkPhase) * 0.026) * thinkAmt;
+      this.bodyDiveTarget = 0;
+      this.bodyDiveY *= Math.exp(-9 * dt);
     } else if (!isTyping) {
       this.bodyShiftTarget = 0;
       this.bodyTiltTarget = 0;
+      this.bodyDiveTarget = 0;
       this.bodyDiveY *= Math.exp(-9 * dt);
     } else {
+      this.bodyDiveTarget = 0;
       this.bodyDiveY *= Math.exp(-9 * dt);
     }
 
-    const shiftAcc = (this.bodyShiftTarget - this.bodyShiftX) * 160 - this.bodyShiftVel * 18;
-    this.bodyShiftVel += shiftAcc * dt;
-    this.bodyShiftX += this.bodyShiftVel * dt;
+    const steps = Math.max(1, Math.ceil(dt * 240));
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      const shiftAcc = (this.bodyShiftTarget - this.bodyShiftX) * 160 - this.bodyShiftVel * 18;
+      this.bodyShiftVel += shiftAcc * h;
+      this.bodyShiftX += this.bodyShiftVel * h;
 
-    const tiltAcc = (this.bodyTiltTarget - this.bodyTilt) * 180 - this.bodyTiltVel * 17;
-    this.bodyTiltVel += tiltAcc * dt;
-    this.bodyTilt += this.bodyTiltVel * dt;
+      const tiltAcc = (this.bodyTiltTarget - this.bodyTilt) * 180 - this.bodyTiltVel * 17;
+      this.bodyTiltVel += tiltAcc * h;
+      this.bodyTilt += this.bodyTiltVel * h;
+    }
+
+    const g = this.computeGeom(now, layout);
 
     // 2a) Follow the pointer between glances at keys and tail slap targets.
     const lastClickTs = Math.max(this.lastMouseClickAt, layout.mouseClickAt || -10000);
@@ -498,7 +557,19 @@ export class DaFeiYuRenderer {
         this.tail.heldVks.size > 0);
 
     let gazeTarget = !layout.privacyMode && !isHappy ? layout.cursor : null;
-    if (activeKeyGaze && (!activeMouseClick || this.lastKeyGazeAt > lastClickTs)) {
+    if (
+      gamepadMode &&
+      layout.gamepadLeftHand &&
+      layout.gamepadRightHand &&
+      (layout.gamepadInputLive || now - (layout.gamepadLastInputAt ?? -10000) < 2500)
+    ) {
+      const gx = Math.max(-1, Math.min(1, layout.gamepadStickX ?? 0));
+      const gy = Math.max(-1, Math.min(1, layout.gamepadStickY ?? 0));
+      gazeTarget = {
+        x: (layout.gamepadLeftHand.x + layout.gamepadRightHand.x) * 0.5 + gx * 26,
+        y: (layout.gamepadLeftHand.y + layout.gamepadRightHand.y) * 0.5 - gy * 14,
+      };
+    } else if (activeKeyGaze && (!activeMouseClick || this.lastKeyGazeAt > lastClickTs)) {
       gazeTarget = { x: this.lastKeyPtX, y: this.lastKeyPtY };
     } else if (!gazeTarget && !isPeeking && (activeMouseClick || mouseMode)) {
       gazeTarget = { x: layout.mouseBtnX, y: layout.mouseBtnY };
@@ -507,7 +578,6 @@ export class DaFeiYuRenderer {
     let gazeTx = 0;
     let gazeTy = 0;
     if (gazeTarget) {
-      const g = this.computeGeom(now, layout);
       const eyeWorld = g.spritePointToWorld(0.49, 0.495);
       const wdx = gazeTarget.x - eyeWorld.x;
       const wdy = gazeTarget.y - eyeWorld.y;
@@ -518,15 +588,23 @@ export class DaFeiYuRenderer {
       gazeTx = Math.max(-4.6, Math.min(4.6, localDx / 21));
       gazeTy = Math.max(-4.3, Math.min(4.3, localDy / 29));
     }
+    if (thinkAmt > 0.005) {
+      const w = thinkAmt * 0.85;
+      const thinkGazeX = -2.2 + Math.sin(thinkPhase * 0.5) * 1.1;
+      const thinkGazeY = -2.4;
+      gazeTx = gazeTx * (1 - w) + thinkGazeX * w;
+      gazeTy = gazeTy * (1 - w) + thinkGazeY * w;
+    }
+    this.eyeGazeTargetX = gazeTx;
+    this.eyeGazeTargetY = gazeTy;
 
-    const gazeRate = gazeTarget ? 24 : 8.5;
+    const gazeRate = gazeTarget || thinkAmt > 0.05 ? 20 : 8.5;
     const gazeLerp = 1 - Math.exp(-gazeRate * dt);
     this.eyeGazeX += (gazeTx - this.eyeGazeX) * gazeLerp;
     this.eyeGazeY += (gazeTy - this.eyeGazeY) * gazeLerp;
 
     // 2b) Whale tail physics (relative to waist anchor so rapid body shifts NEVER detach the tail!)
-    const gTail = this.computeGeom(now, layout);
-    const tailRoot = gTail.spritePointToWorld(0.56, 0.785);
+    const tailRoot = g.spritePointToWorld(0.56, 0.785);
     const wagSpeed = isHappy
       ? 0.015
       : this.typingHeat > 0.45
@@ -542,10 +620,39 @@ export class DaFeiYuRenderer {
     const idleOffX = maxIdleOffX + Math.sin(this.tail.wagPhaseX) * 9;
     const idleOffY = -36 + Math.cos(this.tail.wagPhaseY) * 7;
 
+    if (gamepadMode && layout.gamepadTailTarget) {
+      const tailKey = layout.gamepadTailKey ?? '';
+      const switched = !this.gpTailWasActive || tailKey !== this.gpTailLastKey;
+      this.tail.slapTargetX = layout.gamepadTailTarget.x;
+      this.tail.slapTargetY = layout.gamepadTailTarget.y;
+      if (switched) {
+        this.tail.slapAt = now;
+        this.tail.squash = 0.85;
+        this.ripples.push({
+          x: layout.gamepadTailTarget.x,
+          y: layout.gamepadTailTarget.y + 2,
+          r: 4,
+          life: 0.72,
+        });
+        if (this.ripples.length > 8) this.ripples.shift();
+      }
+      this.tail.releaseAt = now + 80;
+      this.gpTailWasActive = true;
+      this.gpTailLastKey = tailKey;
+    } else if (this.gpTailWasActive) {
+      this.gpTailWasActive = false;
+      this.gpTailLastKey = '';
+      if (this.tail.heldVks.size === 0) {
+        this.tail.releaseAt = now;
+      }
+    }
+
     const tailAge = Math.max(0, now - this.tail.slapAt);
     const holdingSlap =
       !layout.privacyMode &&
-      (this.tail.heldVks.size > 0 || (this.tail.slapAt > 0 && tailAge < 260));
+      (this.gpTailWasActive ||
+        this.tail.heldVks.size > 0 ||
+        (this.tail.slapAt > 0 && tailAge < 260));
     let targetPhase = 0;
     if (holdingSlap) {
       targetPhase = Math.min(1, tailAge / 65);
@@ -567,6 +674,58 @@ export class DaFeiYuRenderer {
     this.tail.squash *= Math.exp(-11 * dt);
     this.tail.activeWag = idleWag * (1 - this.tail.phase) + -0.08 * this.tail.phase;
 
+    // 2c) Pure round chibi hand target & exponential smoothing (lives in update() so isAnimating() sees exact hand convergence)
+    const shL = g.spritePointToWorld(0.39, 0.653);
+    const shR = g.spritePointToWorld(0.61, 0.653);
+    let { lTargetX, lTargetY, rTargetX, rTargetY } = this.computeHandTargets(
+      now,
+      layout,
+      g,
+      shL,
+      shR,
+      isHappy,
+      mouseMode,
+    );
+    if (layout.pointing && !layout.privacyMode) {
+      const { point, weight, gesture } = layout.pointing;
+      const shoulder = gesture !== 'point' ? shL : shR;
+      const dx = point.x - shoulder.x;
+      const dy = point.y - shoulder.y;
+      const reach = Math.min(1, 96 / Math.max(1, Math.hypot(dx, dy)));
+      const x = gesture === 'point' && dy < -30 ? Math.max(shR.x + 22, shR.x + dx * reach) : shoulder.x + dx * reach;
+      const y = shoulder.y + dy * reach;
+      if (gesture !== 'point') {
+        lTargetX += (x - lTargetX) * weight;
+        lTargetY += (y - lTargetY) * weight;
+      } else {
+        rTargetX += (x - rTargetX) * weight;
+        rTargetY += (y - rTargetY) * weight;
+      }
+    }
+    this.leftHandTargetX = lTargetX;
+    this.leftHandTargetY = lTargetY;
+    this.rightHandTargetX = rTargetX;
+    this.rightHandTargetY = rTargetY;
+
+    const layoutKey = layout.keyboardLayout ?? (layout.is108 ? '108' : '65');
+    if (!this.handsInitialized || this.lastLayoutKey !== layoutKey) {
+      this.handsInitialized = true;
+      this.lastLayoutKey = layoutKey;
+      this.leftHand.x = lTargetX;
+      this.leftHand.y = lTargetY;
+      this.rightHand.x = rTargetX;
+      this.rightHand.y = rTargetY;
+    } else {
+      const hLerp = 1 - Math.exp(-26 * dt);
+      const leftLerp = layout.pointing && layout.pointing.gesture !== 'point' ? 1 : hLerp;
+      this.leftHand.x += (lTargetX - this.leftHand.x) * leftLerp;
+      this.leftHand.y += (lTargetY - this.leftHand.y) * leftLerp;
+      this.rightHand.x += (rTargetX - this.rightHand.x) * hLerp;
+      this.rightHand.y += (rTargetY - this.rightHand.y) * hLerp;
+    }
+    this.leftHand.squash *= Math.exp(-14 * dt);
+    this.rightHand.squash *= Math.exp(-14 * dt);
+
     // 3) Ripples & particles
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
@@ -581,6 +740,127 @@ export class DaFeiYuRenderer {
       p.life -= 0.022 * (dt * 60);
       if (p.life <= 0) this.particles.splice(i, 1);
     }
+  }
+
+  public isAnimating(): boolean {
+    if (
+      Math.abs(this.bodyShiftTarget - this.bodyShiftX) > 0.6 ||
+      Math.abs(this.bodyShiftVel) > 2.5
+    ) {
+      return true;
+    }
+    if (
+      !this.lastIsPeeking &&
+      !this.lastPrivacyMode &&
+      (Math.abs(this.bodyTiltTarget - this.bodyTilt) > 0.004 ||
+        Math.abs(this.bodyTiltVel) > 0.02)
+    ) {
+      return true;
+    }
+    if (Math.abs(this.bodyDiveTarget - this.bodyDiveY) > 0.2 || this.bodyBob > 0.02) {
+      return true;
+    }
+    if (
+      !this.lastPrivacyMode &&
+      this.handsInitialized &&
+      (Math.hypot(this.leftHand.x - this.leftHandTargetX, this.leftHand.y - this.leftHandTargetY) > 1.5 ||
+        Math.hypot(this.rightHand.x - this.rightHandTargetX, this.rightHand.y - this.rightHandTargetY) > 1.5)
+    ) {
+      return true;
+    }
+    if (this.tail.phase > 0.01 || this.ripples.length > 0 || this.particles.length > 0) {
+      return true;
+    }
+    if (this.lastThinkAmt > 0.02) {
+      return true;
+    }
+    if (
+      Math.hypot(this.eyeGazeTargetX - this.eyeGazeX, this.eyeGazeTargetY - this.eyeGazeY) > 0.12
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private computeHandTargets(
+    now: number,
+    layout: DaFeiYuLayout,
+    g: ReturnType<DaFeiYuRenderer['computeGeom']>,
+    shL: { x: number; y: number },
+    shR: { x: number; y: number },
+    isHappy: boolean,
+    mouseMode: boolean,
+  ): { lTargetX: number; lTargetY: number; rTargetX: number; rTargetY: number } {
+    const leftTyping =
+      !layout.privacyMode &&
+      !mouseMode &&
+      (now - this.leftHand.lastAt < 380 || this.leftHand.heldVks.size > 0);
+    const rightTyping =
+      !layout.privacyMode &&
+      (now - this.rightHand.lastAt < 380 || this.rightHand.heldVks.size > 0);
+
+    let lTargetX: number;
+    let lTargetY: number;
+    let rTargetX: number;
+    let rTargetY: number;
+    if (layout.privacyMode) {
+      const eyeL = g.spritePointToWorld(0.390, 0.476);
+      const eyeR = g.spritePointToWorld(0.598, 0.476);
+      const shyBob = Math.sin(now * 0.008) * 1.4;
+      lTargetX = eyeL.x;
+      lTargetY = eyeL.y + shyBob;
+      rTargetX = eyeR.x;
+      rTargetY = eyeR.y - shyBob;
+    } else if (isHappy) {
+      const cheer = Math.sin(now * 0.016) * 5.0;
+      lTargetX = shL.x - 14;
+      lTargetY = shL.y + 4 + cheer;
+      rTargetX = shR.x + 14;
+      rTargetY = shR.y + 4 - cheer;
+    } else if (layout.gamepadActive && layout.gamepadLeftHand && layout.gamepadRightHand) {
+      lTargetX = layout.gamepadLeftHand.x;
+      lTargetY = layout.gamepadLeftHand.y;
+      rTargetX = layout.gamepadRightHand.x;
+      rTargetY = layout.gamepadRightHand.y;
+    } else {
+      if (mouseMode) {
+        const pressOff = layout.mouseLeft || layout.mouseRight ? 2.5 : 0;
+        lTargetX = layout.mouseBtnX;
+        lTargetY = layout.mouseBtnY + pressOff;
+      } else if (leftTyping) {
+        lTargetX = this.leftHand.tx;
+        lTargetY = this.leftHand.ty;
+      } else {
+        lTargetX = shL.x - 15;
+        lTargetY = shL.y + 34;
+      }
+      if (rightTyping) {
+        rTargetX = this.rightHand.tx;
+        rTargetY = this.rightHand.ty;
+      } else {
+        const restRX = shR.x + 15;
+        const restRY = shR.y + 34;
+        const anyTypingNow =
+          now - this.lastKeyAt < 550 ||
+          this.tail.heldVks.size > 0 ||
+          this.leftHand.heldVks.size > 0 ||
+          this.rightHand.heldVks.size > 0;
+        const thinkW =
+          !mouseMode && !layout.privacyMode && !isHappy && !anyTypingNow
+            ? Math.max(0, Math.min(1, layout.thinkingAmt ?? 0))
+            : 0;
+        if (thinkW > 0.05) {
+          const chinPt = g.spritePointToWorld(0.572, 0.596);
+          const bob = Math.sin((layout.thinkingPhase ?? 0) * 2.0) * 2.0;
+          rTargetX = restRX + (chinPt.x - restRX) * thinkW;
+          rTargetY = restRY + (chinPt.y + bob - restRY) * thinkW;
+        } else {
+          rTargetX = restRX;
+          rTargetY = restRY;
+        }
+      }
+    }
+    return { lTargetX, lTargetY, rTargetX, rTargetY };
   }
 
   private computeGeom(now: number, layout: DaFeiYuLayout) {
@@ -946,10 +1226,10 @@ export class DaFeiYuRenderer {
   /** Layer 2 (drawn AFTER keyboard & mouse): water ripples, animated whale tail, plump round hands, particles. */
   public renderForeground(
     ctx: CanvasRenderingContext2D,
-    dt: number,
+    _dt: number,
     now: number,
     layout: DaFeiYuLayout,
-    foreground: CanvasRenderingContext2D | null,
+    foreground: CanvasRenderingContext2D | null = null,
   ): void {
     const g = this.computeGeom(now, layout);
     const shL = g.spritePointToWorld(0.39, 0.653);
@@ -957,8 +1237,10 @@ export class DaFeiYuRenderer {
     const tailRoot = g.spritePointToWorld(0.56, 0.785);
 
     const isHappy = !layout.privacyMode && layout.petEnergy > 0.25;
+    const gamepadMode = Boolean(layout.gamepadActive) && !layout.privacyMode && !isHappy;
     const mouseMode =
       !layout.privacyMode &&
+      !layout.gamepadActive &&
       !isHappy &&
       (layout.mouseLeft || layout.mouseRight || now - layout.mouseActiveAt < 900);
 
@@ -992,79 +1274,31 @@ export class DaFeiYuRenderer {
       );
     }
 
-    // 3) Pure round chibi hands (covering closed eyes in privacyMode!)
-    const leftTyping =
-      !layout.privacyMode &&
-      !mouseMode &&
-      (now - this.leftHand.lastAt < 380 || this.leftHand.heldVks.size > 0);
-    const rightTyping =
-      !layout.privacyMode &&
-      (now - this.rightHand.lastAt < 380 || this.rightHand.heldVks.size > 0);
-
-    let lTargetX: number;
-    let lTargetY: number;
-    let rTargetX: number;
-    let rTargetY: number;
-    if (layout.privacyMode) {
-      const eyeL = g.spritePointToWorld(0.390, 0.476);
-      const eyeR = g.spritePointToWorld(0.598, 0.476);
-      const shyBob = Math.sin(now * 0.008) * 1.4;
-      lTargetX = eyeL.x;
-      lTargetY = eyeL.y + shyBob;
-      rTargetX = eyeR.x;
-      rTargetY = eyeR.y - shyBob;
-    } else if (isHappy) {
-      const cheer = Math.sin(now * 0.016) * 5.0;
-      lTargetX = shL.x - 14;
-      lTargetY = shL.y + 4 + cheer;
-      rTargetX = shR.x + 14;
-      rTargetY = shR.y + 4 - cheer;
-    } else {
-      if (mouseMode) {
-        const pressOff = layout.mouseLeft || layout.mouseRight ? 2.5 : 0;
-        lTargetX = layout.mouseBtnX;
-        lTargetY = layout.mouseBtnY + pressOff;
-      } else if (leftTyping) {
-        lTargetX = this.leftHand.tx;
-        lTargetY = this.leftHand.ty;
-      } else {
-        lTargetX = shL.x - 15;
-        lTargetY = shL.y + 34;
-      }
-      if (rightTyping) {
-        rTargetX = this.rightHand.tx;
-        rTargetY = this.rightHand.ty;
-      } else {
-        rTargetX = shR.x + 15;
-        rTargetY = shR.y + 34;
-      }
+    // 3) Pure round chibi hands (positions updated in update(); guard first frame / layout switch before update)
+    const layoutKey = layout.keyboardLayout ?? (layout.is108 ? '108' : '65');
+    if (!this.handsInitialized || this.lastLayoutKey !== layoutKey) {
+      const { lTargetX, lTargetY, rTargetX, rTargetY } = this.computeHandTargets(
+        now,
+        layout,
+        g,
+        shL,
+        shR,
+        isHappy,
+        mouseMode,
+      );
+      this.handsInitialized = true;
+      this.lastLayoutKey = layoutKey;
+      this.leftHand.x = lTargetX;
+      this.leftHand.y = lTargetY;
+      this.rightHand.x = rTargetX;
+      this.rightHand.y = rTargetY;
+      this.leftHandTargetX = lTargetX;
+      this.leftHandTargetY = lTargetY;
+      this.rightHandTargetX = rTargetX;
+      this.rightHandTargetY = rTargetY;
     }
 
-    if (layout.pointing && !layout.privacyMode) {
-      const { point, weight, gesture } = layout.pointing;
-      const shoulder = gesture !== 'point' ? shL : shR;
-      const dx = point.x - shoulder.x;
-      const dy = point.y - shoulder.y;
-      const reach = Math.min(1, 96 / Math.max(1, Math.hypot(dx, dy)));
-      const x = gesture === 'point' && dy < -30 ? Math.max(shR.x + 22, shR.x + dx * reach) : shoulder.x + dx * reach;
-      const y = shoulder.y + dy * reach;
-      if (gesture !== 'point') {
-        lTargetX += (x - lTargetX) * weight;
-        lTargetY += (y - lTargetY) * weight;
-      } else {
-        rTargetX += (x - rTargetX) * weight;
-        rTargetY += (y - rTargetY) * weight;
-      }
-    }
     const sweeping = !!layout.pointing && layout.pointing.gesture !== 'point';
-    const hLerp = 1 - Math.exp(-26 * dt);
-    this.leftHand.x += (lTargetX - this.leftHand.x) * (sweeping ? 1 : hLerp);
-    this.leftHand.y += (lTargetY - this.leftHand.y) * (sweeping ? 1 : hLerp);
-    this.rightHand.x += (rTargetX - this.rightHand.x) * hLerp;
-    this.rightHand.y += (rTargetY - this.rightHand.y) * hLerp;
-    this.leftHand.squash *= Math.exp(-14 * dt);
-    this.rightHand.squash *= Math.exp(-14 * dt);
-
     const maxMouseReach = resolveBigFishLayoutMetrics(layout).maxMouseReach;
     this.drawChubbyArm(
       ctx,
@@ -1074,7 +1308,7 @@ export class DaFeiYuRenderer {
       this.leftHand.y,
       'left',
       this.leftHand.squash,
-      sweeping ? 96 : mouseMode ? maxMouseReach : 72,
+      sweeping ? 96 : gamepadMode ? 118 : mouseMode ? maxMouseReach : 72,
     );
     this.drawChubbyArm(
       ctx,
@@ -1084,7 +1318,7 @@ export class DaFeiYuRenderer {
       this.rightHand.y,
       'right',
       this.rightHand.squash,
-      layout.pointing?.gesture === 'point' ? 105 : mouseMode ? 86 : 72,
+      layout.pointing?.gesture === 'point' ? 105 : gamepadMode ? 118 : mouseMode ? 86 : 72,
     );
 
     if (foreground && layout.pointing) {

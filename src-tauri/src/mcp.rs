@@ -212,7 +212,7 @@ pub struct AgentIdentity {
 
 /// Real-time AI Coding Companion / pet interaction payload broadcast to both the desktop
 /// pet window (`kuro-agent-event`) and the OBS Browser Source SSE stream (`agentEvent`).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCompanionEvent {
     #[serde(flatten)]
@@ -222,7 +222,7 @@ pub struct AgentCompanionEvent {
     /// "working" | "thinking" | "waiting" | "done" | "error" | "idle"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// "happy" | "pet" | "angry" | "curious" | "sleep" | "wake" | "tail_pat"
+    /// "happy" | "pet" | "angry" | "boop" | "chin" | "dizzy" | "curious" | "think" | "sleep" | "wake" | "tail_pat"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +242,207 @@ pub struct AgentCompanionEvent {
     pub ttl_ms: Option<u64>,
     #[serde(default)]
     pub ts: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
+}
+
+const MAX_AGENT_USAGE_COST: f64 = 1_000_000.0;
+const MAX_AGENT_USAGE_TOKENS: u64 = 1_000_000_000;
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct ExtractedUsage {
+    cost: Option<f64>,
+    currency: Option<String>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
+}
+
+fn sanitize_usage_fields(ev: &mut AgentCompanionEvent) {
+    ev.cost = ev.cost.and_then(|c| {
+        if !c.is_finite() || c < 0.0 {
+            None
+        } else if c == 0.0 {
+            Some(0.0)
+        } else {
+            Some(c.clamp(0.0, MAX_AGENT_USAGE_COST))
+        }
+    });
+    ev.currency = ev
+        .currency
+        .as_deref()
+        .and_then(|s| clean_short_text(s, 8))
+        .map(|s| s.to_ascii_uppercase());
+    ev.input_tokens = ev.input_tokens.map(|v| v.min(MAX_AGENT_USAGE_TOKENS));
+    ev.output_tokens = ev.output_tokens.map(|v| v.min(MAX_AGENT_USAGE_TOKENS));
+    ev.cache_read_tokens = ev.cache_read_tokens.map(|v| v.min(MAX_AGENT_USAGE_TOKENS));
+    ev.cache_write_tokens = ev.cache_write_tokens.map(|v| v.min(MAX_AGENT_USAGE_TOKENS));
+}
+
+fn read_usage_f64(val: &Value) -> Option<f64> {
+    val.as_f64()
+        .or_else(|| val.get("total").and_then(|v| v.as_f64()))
+}
+
+fn read_usage_u64(val: &Value) -> Option<u64> {
+    if let Some(u) = val.as_u64() {
+        return Some(u);
+    }
+    if let Some(f) = val.as_f64() {
+        if f.is_finite() && f >= 0.0 {
+            return Some(f.min(MAX_AGENT_USAGE_TOKENS as f64).round() as u64);
+        }
+    }
+    None
+}
+
+fn extract_usage_from_raw(raw: &Value) -> ExtractedUsage {
+    let mut out = ExtractedUsage::default();
+    let mut cost_is_usd = false;
+
+    let containers: [Option<&Value>; 6] = [
+        Some(raw),
+        raw.get("usage"),
+        raw.get("data").and_then(|d| d.get("usage")),
+        raw.get("metrics"),
+        raw.get("data").and_then(|d| d.get("metrics")),
+        raw.get("data"),
+    ];
+
+    for container in containers.into_iter().flatten() {
+        let Some(obj) = container.as_object() else {
+            continue;
+        };
+
+        if out.cost.is_none() {
+            for key in ["cost", "totalCost", "total_cost"] {
+                if let Some(v) = obj.get(key) {
+                    if let Some(c) = read_usage_f64(v) {
+                        out.cost = Some(c);
+                        if out.currency.is_none() {
+                            if let Some(cur) = v.get("currency").and_then(|c| c.as_str()) {
+                                if !cur.trim().is_empty() {
+                                    out.currency = Some(cur.to_string());
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if out.cost.is_none() {
+            for key in ["total_cost_usd", "totalCostUsd", "cost_usd", "costUsd"] {
+                if let Some(v) = obj.get(key) {
+                    if let Some(c) = read_usage_f64(v) {
+                        out.cost = Some(c);
+                        cost_is_usd = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if out.currency.is_none() {
+            for key in ["currency", "costCurrency", "cost_currency"] {
+                if let Some(cur) = obj.get(key).and_then(|v| v.as_str()) {
+                    if !cur.trim().is_empty() {
+                        out.currency = Some(cur.to_string());
+                        break;
+                    }
+                }
+            }
+        }
+
+        if out.input_tokens.is_none() {
+            for key in ["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"] {
+                if let Some(u) = obj.get(key).and_then(read_usage_u64) {
+                    out.input_tokens = Some(u);
+                    break;
+                }
+            }
+        }
+
+        if out.output_tokens.is_none() {
+            for key in ["outputTokens", "output_tokens", "completionTokens", "completion_tokens"] {
+                if let Some(u) = obj.get(key).and_then(read_usage_u64) {
+                    out.output_tokens = Some(u);
+                    break;
+                }
+            }
+        }
+
+        if out.cache_read_tokens.is_none() {
+            for key in [
+                "cacheReadTokens",
+                "cache_read_tokens",
+                "cache_read_input_tokens",
+                "cacheReadInputTokens",
+                "cachedInputTokens",
+                "cached_input_tokens",
+                "prompt_cache_hit_tokens",
+            ] {
+                if let Some(u) = obj.get(key).and_then(read_usage_u64) {
+                    out.cache_read_tokens = Some(u);
+                    break;
+                }
+            }
+        }
+
+        if out.cache_write_tokens.is_none() {
+            for key in [
+                "cacheWriteTokens",
+                "cache_write_tokens",
+                "cache_creation_input_tokens",
+                "cacheCreationInputTokens",
+            ] {
+                if let Some(u) = obj.get(key).and_then(read_usage_u64) {
+                    out.cache_write_tokens = Some(u);
+                    break;
+                }
+            }
+        }
+    }
+
+    if out.currency.is_none() && cost_is_usd && out.cost.is_some_and(|c| c.is_finite() && c >= 0.0)
+    {
+        out.currency = Some("USD".to_string());
+    }
+    out
+}
+
+fn attach_usage_from_raw(ev: &mut AgentCompanionEvent, raw: &Value) {
+    let extracted = extract_usage_from_raw(raw);
+    if ev.cost.is_none() {
+        ev.cost = extracted.cost;
+    }
+    if ev.currency.is_none() {
+        ev.currency = extracted.currency;
+    }
+    if ev.input_tokens.is_none() {
+        ev.input_tokens = extracted.input_tokens;
+    }
+    if ev.output_tokens.is_none() {
+        ev.output_tokens = extracted.output_tokens;
+    }
+    if ev.cache_read_tokens.is_none() {
+        ev.cache_read_tokens = extracted.cache_read_tokens;
+    }
+    if ev.cache_write_tokens.is_none() {
+        ev.cache_write_tokens = extracted.cache_write_tokens;
+    }
+    sanitize_usage_fields(ev);
 }
 
 fn now_epoch_ms() -> u64 {
@@ -296,6 +497,7 @@ fn normalize_action(raw: &str) -> Option<&'static str> {
         "chin" | "heart" | "hearts" => Some("chin"),
         "dizzy" | "spin" => Some("dizzy"),
         "curious" | "alert" | "look" => Some("curious"),
+        "think" | "thinking" => Some("think"),
         "sleep" | "nap" | "zzz" => Some("sleep"),
         "wake" | "wakeup" => Some("wake"),
         "tail_pat" | "tail" | "slap" => Some("tail_pat"),
@@ -469,6 +671,13 @@ pub fn parse_hook_payload(
     parse_hook_payload_with_session(raw, source_hint, None, event_hint, text_hint)
 }
 
+/// Clients whose KuroCat hook templates intentionally omit `PreToolUse` (fail-closed host guard),
+/// so `PostToolUse` / `AfterTool` acts as their primary active-work signal instead of post-tool reasoning.
+fn source_omits_pre_tool_use(source: &str) -> bool {
+    let lower = source.trim().to_ascii_lowercase();
+    lower.contains("cursor") || lower.contains("antigravity") || lower.contains("copilot")
+}
+
 pub fn parse_hook_payload_with_session(
     raw: &Value,
     source_hint: Option<&str>,
@@ -517,6 +726,7 @@ pub fn parse_hook_payload_with_session(
             }
         }
     }
+    attach_usage_from_raw(&mut ev, raw);
     Some(ev)
 }
 
@@ -560,6 +770,7 @@ fn parse_hook_payload_inner(
                 sound: explicit_sound,
                 ttl_ms: Some(explicit_ttl.unwrap_or(5_000)),
                 ts,
+                ..Default::default()
             });
         }
     }
@@ -596,6 +807,7 @@ fn parse_hook_payload_inner(
                 sound: Some(explicit_sound.unwrap_or(default_sound)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(default_ttl)),
                 ts,
+                ..Default::default()
             });
         }
     }
@@ -617,6 +829,7 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(6_500)),
                     ts,
+                    ..Default::default()
                 });
             }
             "approval-requested" | "approval-required" => {
@@ -633,6 +846,7 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             "turn-aborted" | "agent-turn-aborted" | "interrupt" => {
@@ -649,6 +863,7 @@ fn parse_hook_payload_inner(
                     sound: Some(false),
                     ttl_ms: Some(1_000),
                     ts,
+                    ..Default::default()
                 });
             }
             _ => {}
@@ -684,6 +899,7 @@ fn parse_hook_payload_inner(
                 sound: Some(explicit_sound.unwrap_or(false)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(5_000)),
                 ts,
+                ..Default::default()
             });
         }
         return None;
@@ -737,6 +953,7 @@ fn parse_hook_payload_inner(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(3_200)),
             ts,
+            ..Default::default()
         }),
         "sessionend" | "session_end" | "interrupt" | "turn_aborted" | "turnaborted" => {
             Some(AgentCompanionEvent {
@@ -752,6 +969,7 @@ fn parse_hook_payload_inner(
                 sound: Some(false),
                 ttl_ms: Some(1_000),
                 ts,
+                ..Default::default()
             })
         }
         "turn/start" | "step/start" => Some(AgentCompanionEvent {
@@ -767,27 +985,27 @@ fn parse_hook_payload_inner(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
             ts,
+            ..Default::default()
         }),
         "preinvocation"
         | "userpromptsubmit"
+        | "userpromptsubmitted"
         | "beforesubmitprompt"
         | "pre_user_prompt"
-        | "beforeagent" => {
-            Some(AgentCompanionEvent {
-                identity: AgentIdentity::default(),
-                kind: "status".to_string(),
-                status: Some("working".to_string()),
-                action: None,
-                source: Some(source),
-                session,
-                text: override_text.or_else(|| Some("思考写代码中…".to_string())),
-                tool: None,
-                auto_type: Some(explicit_auto_type.unwrap_or(true)),
-                sound: Some(false),
-                ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
-                ts,
-            })
-        }
+        | "beforeagent" => Some(AgentCompanionEvent {
+            kind: "status".to_string(),
+            status: Some("thinking".to_string()),
+            action: None,
+            source: Some(source),
+            session,
+            text: override_text.or_else(|| Some("思考中…".to_string())),
+            tool: None,
+            auto_type: Some(explicit_auto_type.unwrap_or(false)),
+            sound: Some(false),
+            ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
+            ts,
+            ..Default::default()
+        }),
         "pre_write_code" | "post_write_code" => Some(AgentCompanionEvent {
             identity: AgentIdentity::default(),
             kind: "status".to_string(),
@@ -801,6 +1019,7 @@ fn parse_hook_payload_inner(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
             ts,
+            ..Default::default()
         }),
         "pre_run_command" | "post_run_command" => Some(AgentCompanionEvent {
             identity: AgentIdentity::default(),
@@ -815,6 +1034,7 @@ fn parse_hook_payload_inner(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
             ts,
+            ..Default::default()
         }),
         "pre_read_code" | "post_read_code" => Some(AgentCompanionEvent {
             identity: AgentIdentity::default(),
@@ -829,10 +1049,9 @@ fn parse_hook_payload_inner(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
             ts,
+            ..Default::default()
         }),
-        "pretooluse" | "posttooluse" | "postinvocation" | "beforeshellexecution"
-        | "afterfileedit" | "subagentstart" | "tool/call" | "pre_mcp_tool_use"
-        | "post_mcp_tool_use" | "beforetool" | "aftertool" => {
+        "posttooluse" | "aftertool" => {
             if !err_str.is_empty() {
                 return Some(AgentCompanionEvent {
                     identity: AgentIdentity::default(),
@@ -847,6 +1066,23 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(8_000)),
                     ts,
+                    ..Default::default()
+                });
+            }
+            if !source_omits_pre_tool_use(&source) {
+                return Some(AgentCompanionEvent {
+                    kind: "status".to_string(),
+                    status: Some("thinking".to_string()),
+                    action: None,
+                    source: Some(source),
+                    session,
+                    text: override_text.or_else(|| Some("整理结果中…".to_string())),
+                    tool: clean_short_text(tool_name, 36),
+                    auto_type: Some(explicit_auto_type.unwrap_or(false)),
+                    sound: Some(false),
+                    ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
+                    ts,
+                    ..Default::default()
                 });
             }
             if is_user_question_tool(tool_name) {
@@ -863,6 +1099,7 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             let (label, auto_type) = label_for_tool(tool_name);
@@ -879,6 +1116,58 @@ fn parse_hook_payload_inner(
                 sound: Some(false),
                 ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                 ts,
+                ..Default::default()
+            })
+        }
+        "pretooluse" | "postinvocation" | "beforeshellexecution" | "afterfileedit"
+        | "subagentstart" | "tool/call" | "pre_mcp_tool_use" | "post_mcp_tool_use"
+        | "beforetool" => {
+            if !err_str.is_empty() {
+                return Some(AgentCompanionEvent {
+                    kind: "status".to_string(),
+                    status: Some("error".to_string()),
+                    action: None,
+                    source: Some(source),
+                    session,
+                    text: override_text.or_else(|| Some("工具执行出错".to_string())),
+                    tool: clean_short_text(tool_name, 36),
+                    auto_type: Some(false),
+                    sound: Some(explicit_sound.unwrap_or(true)),
+                    ttl_ms: Some(explicit_ttl.unwrap_or(8_000)),
+                    ts,
+                    ..Default::default()
+                });
+            }
+            if is_user_question_tool(tool_name) {
+                return Some(AgentCompanionEvent {
+                    kind: "status".to_string(),
+                    status: Some("waiting".to_string()),
+                    action: None,
+                    source: Some(source),
+                    session,
+                    text: override_text.or_else(|| Some("等你确认操作".to_string())),
+                    tool: clean_short_text(tool_name, 36),
+                    auto_type: Some(false),
+                    sound: Some(explicit_sound.unwrap_or(true)),
+                    ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
+                    ts,
+                    ..Default::default()
+                });
+            }
+            let (label, auto_type) = label_for_tool(tool_name);
+            Some(AgentCompanionEvent {
+                kind: "status".to_string(),
+                status: Some("working".to_string()),
+                action: None,
+                source: Some(source),
+                session,
+                text: override_text.or_else(|| Some(label.to_string())),
+                tool: clean_short_text(tool_name, 36),
+                auto_type: Some(explicit_auto_type.unwrap_or(auto_type)),
+                sound: Some(false),
+                ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
+                ts,
+                ..Default::default()
             })
         }
         "tool/result" => {
@@ -896,6 +1185,7 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(8_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             Some(AgentCompanionEvent {
@@ -911,6 +1201,7 @@ fn parse_hook_payload_inner(
                 sound: Some(false),
                 ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                 ts,
+                ..Default::default()
             })
         }
         "posttoolusefailure" | "erroroccurred" => Some(AgentCompanionEvent {
@@ -926,6 +1217,7 @@ fn parse_hook_payload_inner(
             sound: Some(explicit_sound.unwrap_or(true)),
             ttl_ms: Some(explicit_ttl.unwrap_or(8_500)),
             ts,
+            ..Default::default()
         }),
         "permissionrequest" | "approval/asked" | "approval/request" => {
             // Suppress false waiting alerts when the client is running in auto-approval / bypass mode (#128)
@@ -945,6 +1237,7 @@ fn parse_hook_payload_inner(
                 sound: Some(explicit_sound.unwrap_or(true)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                 ts,
+                ..Default::default()
             })
         }
         "notification" => {
@@ -976,6 +1269,7 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                     ts,
+                    ..Default::default()
                 })
             } else if ntype == "idle_prompt" {
                 Some(AgentCompanionEvent {
@@ -991,6 +1285,7 @@ fn parse_hook_payload_inner(
                     sound: Some(false),
                     ttl_ms: Some(1_000),
                     ts,
+                    ..Default::default()
                 })
             } else {
                 override_text.map(|txt| AgentCompanionEvent {
@@ -1006,6 +1301,7 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(false)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(5_000)),
                     ts,
+                    ..Default::default()
                 })
             }
         }
@@ -1035,6 +1331,7 @@ fn parse_hook_payload_inner(
                     sound: Some(false),
                     ttl_ms: Some(1_000),
                     ts,
+                    ..Default::default()
                 });
             }
             if term_reason.eq_ignore_ascii_case("blocked") {
@@ -1051,6 +1348,7 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             if term_reason.eq_ignore_ascii_case("ERROR")
@@ -1071,6 +1369,7 @@ fn parse_hook_payload_inner(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(9_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             Some(AgentCompanionEvent {
@@ -1086,6 +1385,7 @@ fn parse_hook_payload_inner(
                 sound: Some(explicit_sound.unwrap_or(true)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(6_500)),
                 ts,
+                ..Default::default()
             })
         }
         _ => None,
@@ -1256,6 +1556,158 @@ function composeTaskText(rec, fallback) {{
   return cleanShort(parts.join(' · ') || fallback || '处理任务中…', 68);
 }}
 
+function readNonNegNumber(v) {{
+  if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v;
+  if (v && typeof v === 'object' && typeof v.total === 'number' && Number.isFinite(v.total) && v.total >= 0) {{
+    return v.total;
+  }}
+  return undefined;
+}}
+
+function extractUsageSnapshot(event) {{
+  const containers = [
+    event?.data?.usage,
+    event?.data?.metrics,
+    event?.data,
+    event?.usage,
+    event,
+  ];
+  let cost;
+  let costIsUsd = false;
+  let currency;
+  let inputTokens;
+  let outputTokens;
+  let cacheReadTokens;
+  let cacheWriteTokens;
+
+  for (const obj of containers) {{
+    if (!obj || typeof obj !== 'object') continue;
+    if (cost === undefined) {{
+      for (const k of ['cost', 'totalCost', 'total_cost']) {{
+        const n = readNonNegNumber(obj[k]);
+        if (n !== undefined) {{
+          cost = n;
+          if (!currency && obj[k] && typeof obj[k] === 'object' && typeof obj[k].currency === 'string' && obj[k].currency.trim()) {{
+            currency = obj[k].currency.trim();
+          }}
+          break;
+        }}
+      }}
+    }}
+    if (cost === undefined) {{
+      for (const k of ['total_cost_usd', 'totalCostUsd', 'cost_usd', 'costUsd']) {{
+        const n = readNonNegNumber(obj[k]);
+        if (n !== undefined) {{
+          cost = n;
+          costIsUsd = true;
+          break;
+        }}
+      }}
+    }}
+    if (!currency) {{
+      for (const k of ['currency', 'costCurrency', 'cost_currency']) {{
+        if (typeof obj[k] === 'string' && obj[k].trim()) {{
+          currency = obj[k].trim();
+          break;
+        }}
+      }}
+    }}
+    if (inputTokens === undefined) {{
+      for (const k of ['inputTokens', 'input_tokens', 'promptTokens', 'prompt_tokens']) {{
+        const n = readNonNegNumber(obj[k]);
+        if (n !== undefined) {{ inputTokens = Math.round(n); break; }}
+      }}
+    }}
+    if (outputTokens === undefined) {{
+      for (const k of ['outputTokens', 'output_tokens', 'completionTokens', 'completion_tokens']) {{
+        const n = readNonNegNumber(obj[k]);
+        if (n !== undefined) {{ outputTokens = Math.round(n); break; }}
+      }}
+    }}
+    if (cacheReadTokens === undefined) {{
+      for (const k of ['cacheReadTokens', 'cache_read_tokens', 'cache_read_input_tokens', 'cacheReadInputTokens', 'cachedInputTokens', 'cached_input_tokens', 'prompt_cache_hit_tokens']) {{
+        const n = readNonNegNumber(obj[k]);
+        if (n !== undefined) {{ cacheReadTokens = Math.round(n); break; }}
+      }}
+    }}
+    if (cacheWriteTokens === undefined) {{
+      for (const k of ['cacheWriteTokens', 'cache_write_tokens', 'cache_creation_input_tokens', 'cacheCreationInputTokens']) {{
+        const n = readNonNegNumber(obj[k]);
+        if (n !== undefined) {{ cacheWriteTokens = Math.round(n); break; }}
+      }}
+    }}
+  }}
+
+  if (!currency && costIsUsd && cost !== undefined) {{
+    currency = 'USD';
+  }}
+  if (
+    cost === undefined &&
+    inputTokens === undefined &&
+    outputTokens === undefined &&
+    cacheReadTokens === undefined &&
+    cacheWriteTokens === undefined
+  ) {{
+    return null;
+  }}
+  return {{ cost, currency, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }};
+}}
+
+function accumulateStepUsage(rec, snap) {{
+  if (!snap) return;
+  if (!rec.turnUsage) {{
+    rec.turnUsage = {{
+      cost: undefined,
+      currency: undefined,
+      inputTokens: undefined,
+      outputTokens: undefined,
+      cacheReadTokens: undefined,
+      cacheWriteTokens: undefined,
+    }};
+  }}
+  if (snap.cost !== undefined) {{
+    rec.turnUsage.cost = (rec.turnUsage.cost ?? 0) + snap.cost;
+  }}
+  if (snap.currency) {{
+    rec.turnUsage.currency = snap.currency;
+  }}
+  if (snap.inputTokens !== undefined) {{
+    rec.turnUsage.inputTokens = (rec.turnUsage.inputTokens ?? 0) + snap.inputTokens;
+  }}
+  if (snap.outputTokens !== undefined) {{
+    rec.turnUsage.outputTokens = (rec.turnUsage.outputTokens ?? 0) + snap.outputTokens;
+  }}
+  if (snap.cacheReadTokens !== undefined) {{
+    rec.turnUsage.cacheReadTokens = (rec.turnUsage.cacheReadTokens ?? 0) + snap.cacheReadTokens;
+  }}
+  if (snap.cacheWriteTokens !== undefined) {{
+    rec.turnUsage.cacheWriteTokens = (rec.turnUsage.cacheWriteTokens ?? 0) + snap.cacheWriteTokens;
+  }}
+}}
+
+function resolveTurnUsage(endSnap, acc) {{
+  if (!endSnap && !acc) return undefined;
+  const hasEndTokens = Boolean(
+    endSnap && (
+      endSnap.inputTokens !== undefined ||
+      endSnap.outputTokens !== undefined ||
+      endSnap.cacheReadTokens !== undefined ||
+      endSnap.cacheWriteTokens !== undefined
+    )
+  );
+  const tokenSrc = hasEndTokens ? endSnap : acc;
+  const cost = endSnap?.cost !== undefined ? endSnap.cost : acc?.cost;
+  const currency = endSnap?.currency ?? acc?.currency;
+  const out = {{}};
+  if (cost !== undefined) out.cost = cost;
+  if (currency) out.currency = currency;
+  if (tokenSrc?.inputTokens !== undefined) out.inputTokens = tokenSrc.inputTokens;
+  if (tokenSrc?.outputTokens !== undefined) out.outputTokens = tokenSrc.outputTokens;
+  if (tokenSrc?.cacheReadTokens !== undefined) out.cacheReadTokens = tokenSrc.cacheReadTokens;
+  if (tokenSrc?.cacheWriteTokens !== undefined) out.cacheWriteTokens = tokenSrc.cacheWriteTokens;
+  return Object.keys(out).length > 0 ? out : undefined;
+}}
+
 export function apply(ctx, config = {{}}) {{
   const port = resolvePort(config);
   const includeSubagents = config?.includeSubagents === true;
@@ -1278,6 +1730,8 @@ export function apply(ctx, config = {{}}) {{
         waitingApprovalId: undefined,
         task: undefined,
         progress: undefined,
+        turnUsage: null,
+        stepSawUsage: false,
         lastStatus: 'idle',
         lastText: '',
         lastPayload: null,
@@ -1292,6 +1746,7 @@ export function apply(ctx, config = {{}}) {{
 
   const emitFor = (rec, status, text, opts = {{}}) => {{
     const source = rec.project ? `DeepSeek · ${{rec.project}}` : 'DeepSeek';
+    const usage = opts.usage;
     const payload = {{
       session: rec.key,
       source,
@@ -1302,6 +1757,14 @@ export function apply(ctx, config = {{}}) {{
       sound: opts.sound,
       ttlMs: opts.ttlMs ?? (status === 'done' ? 6500 : status === 'error' ? 8500 : 180000),
       ts: Date.now(),
+      ...(usage ? {{
+        cost: usage.cost,
+        currency: usage.currency,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cacheReadTokens: usage.cacheReadTokens,
+        cacheWriteTokens: usage.cacheWriteTokens,
+      }} : {{}}),
     }};
     rec.lastStatus = status;
     rec.lastText = text || '';
@@ -1324,18 +1787,53 @@ export function apply(ctx, config = {{}}) {{
         rec.waitingApprovalId = undefined;
         rec.task = undefined;
         rec.progress = undefined;
+        rec.turnUsage = null;
+        rec.stepSawUsage = false;
         emitFor(rec, 'thinking', '思考准备中…', {{ autoType: false, sound: false }});
         break;
       }}
       case 'step/start':
       case 'assistant/chunk':
       case 'assistant/message': {{
+        if (event.type === 'step/start') {{
+          rec.stepSawUsage = false;
+        }} else if (event.type === 'assistant/message') {{
+          const snap = extractUsageSnapshot(event);
+          if (snap && !rec.stepSawUsage) {{
+            accumulateStepUsage(rec, snap);
+            rec.stepSawUsage = true;
+          }}
+        }}
         if (!rec.turnActive || rec.openTools.size > 0 || rec.waitingApprovalId) return;
         const text = composeTaskText(rec, '思考分析中…');
         if (rec.lastStatus === 'thinking' && rec.lastText === text && Date.now() - rec.lastSentAt < HEARTBEAT_MS) {{
           return;
         }}
         emitFor(rec, 'thinking', text, {{ autoType: false, sound: false }});
+        break;
+      }}
+      case 'step/end': {{
+        const snap = extractUsageSnapshot(event);
+        if (snap && !rec.stepSawUsage) {{
+          accumulateStepUsage(rec, snap);
+        }}
+        rec.stepSawUsage = false;
+        break;
+      }}
+      case 'usage':
+      case 'step/usage': {{
+        const snap = extractUsageSnapshot(event);
+        if (snap) {{
+          accumulateStepUsage(rec, snap);
+          rec.stepSawUsage = true;
+        }}
+        break;
+      }}
+      case 'turn/usage': {{
+        const snap = extractUsageSnapshot(event);
+        if (snap) {{
+          rec.turnUsage = snap;
+        }}
         break;
       }}
       case 'tool/call': {{
@@ -1420,18 +1918,22 @@ export function apply(ctx, config = {{}}) {{
         rec.openTools.clear();
         rec.waitingCallId = undefined;
         rec.waitingApprovalId = undefined;
+        const usage = resolveTurnUsage(extractUsageSnapshot(event), rec.turnUsage);
+        rec.turnUsage = null;
+        rec.stepSawUsage = false;
         const kind = String(event.data?.reason?.kind ?? 'completed');
         if (kind === 'blocked') {{
           emitFor(rec, 'waiting', '等待你确认操作', {{ autoType: false, sound: true }});
         }} else if (kind === 'aborted') {{
           emitFor(rec, 'idle', '', {{ autoType: false, sound: false, ttlMs: 1000 }});
         }} else if (kind === 'completed') {{
-          emitFor(rec, 'done', '任务完成！', {{ autoType: false, sound: true, ttlMs: 6500 }});
+          emitFor(rec, 'done', '任务完成！', {{ autoType: false, sound: true, ttlMs: 6500, usage }});
         }} else {{
           emitFor(rec, 'error', kind === 'max-tokens' ? '达到上下文上限' : '任务出错了', {{
             autoType: false,
             sound: true,
             ttlMs: 8500,
+            usage,
           }});
         }}
         break;
@@ -1543,7 +2045,9 @@ pub fn ensure_opencode_bridge_plugin(port: u16) -> Option<std::path::PathBuf> {
 
     let plugin_js = format!(
         r#"// Auto-generated by BetaCat v{ver} — native real-time OpenCode companion bridge
-// Zero external dependencies. Copy to ~/.config/opencode/plugins/kurocat.js and restart OpenCode.
+// Zero external dependencies. Works with OpenCode >= 1.3.4 (default.server) and 2.x (default.setup).
+// OpenCode <= 1.3.3 cannot load it (it calls every export as a function): please upgrade OpenCode.
+// Copy to ~/.config/opencode/plugins/kurocat.js and restart OpenCode.
 
 const PORT = Number(process.env.KUROCAT_PORT || {port});
 const ENDPOINT = `http://127.0.0.1:${{PORT}}/hook`;
@@ -1581,142 +2085,146 @@ function postHook(payload) {{
   }} catch {{}}
 }}
 
-export const KuroCatPlugin = async () => {{
+function post(sid, status, text, extra) {{
+  postHook(Object.assign({{
+    session: sid,
+    source: 'OpenCode',
+    status,
+    text,
+    autoType: false,
+    sound: false,
+    ttlMs: 180000,
+    ts: Date.now(),
+  }}, extra || {{}}));
+}}
+
+// Shared state machine for both the OpenCode 1.x and 2.x plugin hosts.
+function createBridge() {{
   const busySessions = new Set();
+  const sidOf = (raw) => `opencode:${{raw || 'default'}}`;
+
+  const finish = (sid) => {{
+    if (!busySessions.delete(sid)) return;
+    post(sid, 'done', '任务完成！', {{ sound: true, ttlMs: 6500 }});
+  }};
 
   return {{
-    'tool.execute.before': async (input) => {{
-      const sid = `opencode:${{input?.sessionID || 'default'}}`;
-      const tool = String(input?.tool || '');
+    toolBefore(rawSid, toolName) {{
+      const sid = sidOf(rawSid);
+      const tool = String(toolName || '');
       busySessions.add(sid);
       if (isQuestionTool(tool)) {{
-        postHook({{
-          session: sid,
-          source: 'OpenCode',
-          status: 'waiting',
-          text: '等你确认操作',
-          tool,
-          autoType: false,
-          sound: true,
-          ttlMs: 180000,
-          ts: Date.now(),
-        }});
+        post(sid, 'waiting', '等你确认操作', {{ tool, sound: true }});
         return;
       }}
-      postHook({{
-        session: sid,
-        source: 'OpenCode',
-        status: 'working',
-        text: describeTool(tool),
-        tool,
-        autoType: true,
-        sound: false,
-        ttlMs: 180000,
-        ts: Date.now(),
-      }});
+      post(sid, 'working', describeTool(tool), {{ tool, autoType: true }});
     }},
 
-    'tool.execute.after': async (input) => {{
-      const sid = `opencode:${{input?.sessionID || 'default'}}`;
+    toolAfter(rawSid, toolName) {{
+      const sid = sidOf(rawSid);
       if (!busySessions.has(sid)) return;
-      postHook({{
-        session: sid,
-        source: 'OpenCode',
-        status: 'thinking',
-        text: '整理结果中…',
-        tool: String(input?.tool || ''),
-        autoType: false,
-        sound: false,
-        ttlMs: 180000,
-        ts: Date.now(),
-      }});
+      post(sid, 'thinking', '整理结果中…', {{ tool: String(toolName || '') }});
     }},
 
-    event: async ({{ event }}) => {{
-      const type = String(event?.type || '');
-      const props = event?.properties || {{}};
-      const rawSid = props.sessionID || props.info?.id || 'default';
-      const sid = `opencode:${{rawSid}}`;
+    // `props` is event.properties (1.x) or event.data (2.x).
+    event(type, props) {{
+      props = props || {{}};
+      const sid = sidOf(props.sessionID || props.info?.id);
 
-      if (type === 'session.status') {{
-        const st = String(props.status?.type || props.status || '').toLowerCase();
-        if (st === 'busy' || st === 'running' || st === 'retry') {{
-          busySessions.add(sid);
-          postHook({{
-            session: sid,
-            source: 'OpenCode',
-            status: st === 'retry' ? 'working' : 'thinking',
-            text: st === 'retry' ? '重试中…' : '思考分析中…',
-            autoType: st === 'retry',
-            sound: false,
-            ttlMs: 180000,
-            ts: Date.now(),
-          }});
-        }} else if (st === 'idle' && busySessions.delete(sid)) {{
-          postHook({{
-            session: sid,
-            source: 'OpenCode',
-            status: 'done',
-            text: '任务完成！',
-            autoType: false,
-            sound: true,
-            ttlMs: 6500,
-            ts: Date.now(),
-          }});
+      switch (type) {{
+        case 'session.status': {{
+          const st = String(props.status?.type || props.status || '').toLowerCase();
+          if (st === 'busy' || st === 'running' || st === 'retry') {{
+            busySessions.add(sid);
+            post(sid, st === 'retry' ? 'working' : 'thinking', st === 'retry' ? '重试中…' : '思考分析中…', {{
+              autoType: st === 'retry',
+            }});
+          }} else if (st === 'idle') {{
+            finish(sid);
+          }}
+          break;
         }}
-      }} else if (type === 'session.idle') {{
-        busySessions.delete(sid);
-        postHook({{
-          session: sid,
-          source: 'OpenCode',
-          status: 'done',
-          text: '任务完成！',
-          autoType: false,
-          sound: true,
-          ttlMs: 6500,
-          ts: Date.now(),
-        }});
-      }} else if (type === 'session.error') {{
-        busySessions.delete(sid);
-        postHook({{
-          session: sid,
-          source: 'OpenCode',
-          status: 'error',
-          text: '任务出错了',
-          autoType: false,
-          sound: true,
-          ttlMs: 8500,
-          ts: Date.now(),
-        }});
-      }} else if (type === 'permission.asked' || type === 'permission.updated') {{
-        postHook({{
-          session: sid,
-          source: 'OpenCode',
-          status: 'waiting',
-          text: '等你确认权限',
-          autoType: false,
-          sound: true,
-          ttlMs: 180000,
-          ts: Date.now(),
-        }});
-      }} else if (type === 'session.deleted') {{
-        busySessions.delete(sid);
-        postHook({{
-          session: sid,
-          source: 'OpenCode',
-          status: 'idle',
-          text: '',
-          autoType: false,
-          sound: false,
-          ttlMs: 1000,
-          ts: Date.now(),
-        }});
+        case 'session.execution.started':
+          busySessions.add(sid);
+          post(sid, 'thinking', '思考分析中…');
+          break;
+        case 'session.idle':
+        case 'session.execution.succeeded':
+          finish(sid);
+          break;
+        case 'session.error':
+        case 'session.execution.failed':
+          busySessions.delete(sid);
+          post(sid, 'error', '任务出错了', {{ sound: true, ttlMs: 8500 }});
+          break;
+        case 'session.execution.interrupted':
+        case 'session.deleted':
+          busySessions.delete(sid);
+          post(sid, 'idle', '', {{ ttlMs: 1000 }});
+          break;
+        case 'permission.asked':
+        case 'permission.updated':
+          post(sid, 'waiting', '等你确认权限', {{ sound: true }});
+          break;
       }}
     }},
   }};
-}};
+}}
 
-export default KuroCatPlugin;
+// OpenCode 1.x: `default.server(input)` returns a hooks object.
+async function server() {{
+  const bridge = createBridge();
+  return {{
+    'tool.execute.before': async (input) => bridge.toolBefore(input?.sessionID, input?.tool),
+    'tool.execute.after': async (input) => bridge.toolAfter(input?.sessionID, input?.tool),
+    event: async ({{ event }}) => bridge.event(String(event?.type || ''), event?.properties),
+  }};
+}}
+
+// OpenCode 2.x: `default.setup(ctx)` registers hooks and returns a cleanup function.
+async function setup(ctx) {{
+  const bridge = createBridge();
+  const registrations = [];
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+  const register = async (fn) => {{
+    try {{
+      const reg = await fn();
+      if (reg) registrations.push(reg);
+    }} catch {{}}
+  }};
+
+  await register(() => ctx.tool.hook('execute.before', (input) => {{
+    bridge.toolBefore(input?.sessionID, input?.tool);
+  }}));
+  await register(() => ctx.tool.hook('execute.after', (input) => {{
+    bridge.toolAfter(input?.sessionID, input?.tool);
+  }}));
+
+  // Event stream runs in the background; never block or crash the host.
+  (async () => {{
+    try {{
+      const stream = ctx.event.subscribe(ac ? {{ signal: ac.signal }} : undefined);
+      for await (const event of stream) {{
+        try {{
+          bridge.event(String(event?.type || ''), event?.data || event?.properties);
+        }} catch {{}}
+      }}
+    }} catch {{}}
+  }})();
+
+  return async () => {{
+    if (ac) ac.abort();
+    await Promise.all(registrations.map((r) => Promise.resolve(r.dispose?.()).catch(() => {{}})));
+  }};
+}}
+
+// One default export works for both hosts: 1.x calls `server`, 2.x calls `setup`.
+export default {{
+  id: 'kurocat',
+  setup,
+  server,
+}};
 "#,
         ver = env!("CARGO_PKG_VERSION"),
         port = actual_port,
@@ -1925,6 +2433,7 @@ fn cat_skin_properties_schema() -> Value {
         "rightEyeColorBottom": { "type": "string", "description": "Heterochromia (odd-eyed): optional viewer-right eye bottom iris hex color" },
         "pupilColor": { "type": "string" },
         "eyeCatchlight": { "type": "boolean" },
+        "eyeCatchlightStyle": { "type": "string", "enum": ["none", "single", "double", "star"], "description": "Eye catchlight style: none, single (1 dot), double (2 dots), star (sparkling 4-point starry eyes)" },
         "eyeRimColor": { "type": "string" },
         "squintColor": { "type": "string" },
         "squintGlowColor": { "type": "string" },
@@ -1954,12 +2463,12 @@ fn cat_skin_properties_schema() -> Value {
         "eyeSpacing": { "type": "number", "minimum": 0.72, "maximum": 1.35, "description": "Horizontal distance between eyes (0.72 close-set .. 1.35 wide-set)" },
         "eyeOffsetY": { "type": "number", "minimum": -1.0, "maximum": 1.0, "description": "Vertical eye placement (-1.0 higher .. +1.0 lower cute baby face)" },
         "eyeTilt": { "type": "number", "minimum": -0.50, "maximum": 0.50, "description": "Outer eye corner slant in radians (-0.50 droopy .. +0.50 upturned fox)" },
-        "pupilShape": { "type": "string", "enum": ["oval", "round", "slit", "dot", "star"], "description": "Pupil style: oval (classic cat), round (big anime), slit (sharp vertical cat slit), dot (tiny kawaii bead), star (4-point star sparkle)" },
+        "pupilShape": { "type": "string", "enum": ["oval", "round", "slit", "dot"], "description": "Pupil style: oval (classic cat), round (big anime), slit (sharp vertical cat slit), dot (tiny kawaii bead)" },
         "pupilScale": { "type": "number", "minimum": 0.40, "maximum": 1.45, "description": "Pupil size multiplier (default 1.0)" },
         "noseShape": { "type": "string", "enum": ["cat", "round", "wide", "small", "none"], "description": "Nose shape: cat (triangle), round (bear button), wide (tiger/capybara), small (tiny dot), none (hidden)" },
         "noseScale": { "type": "number", "minimum": 0.50, "maximum": 1.80, "description": "Nose size multiplier (default 1.0)" },
         "noseOffsetY": { "type": "number", "minimum": -1.0, "maximum": 1.0, "description": "Vertical nose placement (-1.0 higher .. +1.0 lower)" },
-        "mouthShape": { "type": "string", "enum": ["w", "smile", "flat", "open", "blep", "none"], "description": "Mouth style: w (classic :3 cat), smile (happy U smile), flat (deadpan straight), open (tiny o), blep (cute sticking-out pink tongue), none (hidden)" },
+        "mouthShape": { "type": "string", "enum": ["w", "smile", "flat", "blep", "none"], "description": "Mouth style: w (classic :3 cat), smile (happy U smile), flat (deadpan straight), blep (cute sticking-out pink tongue), none (hidden)" },
         "mouthScale": { "type": "number", "minimum": 0.55, "maximum": 1.70, "description": "Mouth size/width multiplier (default 1.0)" },
         "mouthOffsetY": { "type": "number", "minimum": -1.0, "maximum": 1.0, "description": "Vertical mouth placement (-1.0 higher .. +1.0 lower)" },
         "whiskerLength": { "type": "number", "minimum": 0.0, "maximum": 1.60, "description": "Whisker length multiplier (0.0 hides whiskers .. 1.60 long whiskers)" },
@@ -2000,7 +2509,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "list_cats",
-            "description": "List all available BetaCat skins (built-in cats, 'dafeiyu', and custom cats) and show which skin is currently active on screen.",
+            "description": "List all available BetaCat skins (built-in cats, 'dafeiyu', 'naiwa', and custom cats) and show which skin is currently active on screen.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -2064,7 +2573,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "switch_cat",
-            "description": "Switch the active skin displayed on the user's desktop by ID (e.g. 'black', 'ragdoll', 'orange-tabby', 'calico', 'tuxedo', 'siamese', 'dafeiyu', or any custom ID).",
+            "description": "Switch the active skin displayed on the user's desktop by ID (e.g. 'black', 'ragdoll', 'orange-tabby', 'calico', 'tuxedo', 'siamese', 'dafeiyu', 'naiwa', or any custom ID).",
             "inputSchema": {
                 "type": "object",
                 "required": ["id"],
@@ -2099,7 +2608,7 @@ fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "catBreed": { "type": "string", "description": "Active skin ID to switch to (e.g. 'black', 'ragdoll', 'dafeiyu', or custom ID)." },
+                    "catBreed": { "type": "string", "description": "Active skin ID to switch to (e.g. 'black', 'ragdoll', 'dafeiyu', 'naiwa', or custom ID)." },
                     "laoWuHandover": { "type": "boolean", "default": true, "description": "Play the Lao Wu handover animation when switching between built-in 3D cats (default: true)." },
                     "renderMode": { "type": "string", "enum": ["2d", "3d", "fur"], "description": "Visual engine mode: 2D, classic 3D, or layered PBR fur with silhouette strands and rim lighting." },
                     "collarColor": { "type": "string", "enum": ["none", "red", "blue", "pink", "green"], "description": "Optional collar color (works with both classic bell and fish name tag)." },
@@ -2132,7 +2641,7 @@ fn tool_definitions() -> Value {
                     "hoverFadeMode": { "type": "string", "enum": ["off", "ctrl", "locked"], "description": "Hover-peek transparency to reveal content under the pet: 'off' (default), 'ctrl' (hold Ctrl / macOS Control + hover to fade to 14% and temporarily pass clicks through without breaking normal clicks), or 'locked' (supports Ctrl+hover and also auto-fades on hover while clickThroughLocked is enabled; hold Alt/Option to interact)." },
                     "eyeGazeMode": { "type": "string", "enum": ["screen", "window"], "description": "Eye tracking reference: 'screen' (screen-center basis to avoid corner eye-rolling, default) or 'window' (classic pet-window-relative tracking)." },
                     "fpsCap": { "type": "integer", "enum": [0, 30, 60], "description": "Frame rate mode: 0 (auto 60 FPS with 30 FPS game/CAD eco), 60 (always 60 FPS, disables game/CAD frame throttling), or 30 (always 30 FPS eco)." },
-                    "language": { "type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "es-ES", "pt-BR", "ru-RU", "de-DE"] },
+                    "language": { "type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "es-ES", "pt-BR", "ru-RU", "de-DE", "ar-EG"] },
                     "liveCaptureEnabled": { "type": "boolean", "description": "Enable/open the borderless chroma-key capture window ('BetaCat Live') for Live Companion Window Capture." },
                     "liveChromaColor": { "type": "string", "enum": ["blue", "green", "magenta"], "description": "Chroma-key background color for the BetaCat Live capture window ('blue', 'green', or 'magenta')." },
                     "liveHidePet": { "type": "boolean", "description": "Hide the desktop pet while the BetaCat Live capture window is active." },
@@ -2157,7 +2666,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "set_agent_status",
-            "description": "Drive BetaCat as an AI Coding Companion: show a floating status bubble above the pet, optionally animate the pet typing code automatically while working, and celebrate or alert when done / waiting / errored.",
+            "description": "Drive BetaCat as an AI Coding Companion: show a floating status bubble above the pet (with optional turn cost & token usage on a second line), hold a continuous chin-rest reasoning pose during 'thinking', animate active typing during 'working', and celebrate or alert when done / waiting / errored.",
             "inputSchema": {
                 "type": "object",
                 "required": ["status"],
@@ -2165,7 +2674,7 @@ fn tool_definitions() -> Value {
                     "status": {
                         "type": "string",
                         "enum": ["working", "thinking", "waiting", "done", "error", "idle"],
-                        "description": "working = pet auto-types code; thinking = curious head tilt; waiting = awaits user approval; done = happy completion alert; error = grumpy alert; idle = clear status"
+                        "description": "working = active coding/tool output with virtual keyboard typing; thinking = continuous reasoning pose (chin-rest, no auto-typing unless autoType is true); waiting = awaits user approval; done = happy completion alert; error = grumpy alert; idle = clear status"
                     },
                     "text": { "type": "string", "description": "Short status text shown in the floating pill bubble (<=72 chars), e.g. '正在修复登录 Bug…' or '构建通过！'" },
                     "source": { "type": "string", "description": "Optional agent badge name, e.g. '豆包工作版', 'WorkBuddy', 'DeepSeek', 'Codex', '千问', 'Antigravity', 'Claude'" },
@@ -2175,9 +2684,15 @@ fn tool_definitions() -> Value {
                     "agentId": { "type": "string", "description": "Stable agent ID within the session. Omit for the main agent; use a distinct ID for each child." },
                     "parentAgentId": { "type": "string", "description": "Parent agent ID for child agents; child completion does not celebrate the whole task." },
                     "eventId": { "type": "string", "description": "Optional unique event ID for duplicate suppression." },
-                    "autoType": { "type": "boolean", "description": "Whether the pet should virtually type on its keyboard (defaults to true for 'working')." },
+                    "autoType": { "type": "boolean", "description": "Whether the pet should virtually type on its keyboard (defaults to true for 'working', false for 'thinking')." },
                     "sound": { "type": "boolean", "description": "Play a gentle chime if sound is enabled (defaults to true for done/waiting/error)." },
-                    "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Terminal notification duration. Working/thinking use a separate 15-minute inactivity lease; waiting persists until updated or the session ends." }
+                    "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Terminal notification duration. Working/thinking use a separate 15-minute inactivity lease; waiting persists until updated or the session ends." },
+                    "cost": { "type": "number", "minimum": 0, "maximum": 1000000, "description": "Optional turn/session monetary cost displayed on the bubble's second line." },
+                    "currency": { "type": "string", "maxLength": 8, "description": "Optional currency code (e.g. 'CNY', 'USD', 'EUR', 'GBP', 'JPY'; defaults to '¥')." },
+                    "inputTokens": { "type": "integer", "minimum": 0, "maximum": 1000000000, "description": "Optional non-cached input token count." },
+                    "outputTokens": { "type": "integer", "minimum": 0, "maximum": 1000000000, "description": "Optional output token count." },
+                    "cacheReadTokens": { "type": "integer", "minimum": 0, "maximum": 1000000000, "description": "Optional cache-hit input token count." },
+                    "cacheWriteTokens": { "type": "integer", "minimum": 0, "maximum": 1000000000, "description": "Optional cache-creation token count." }
                 }
             }
         },
@@ -2190,7 +2705,7 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["happy", "pet", "angry", "boop", "chin", "dizzy", "curious", "sleep", "wake", "tail_pat"],
+                        "enum": ["happy", "pet", "angry", "boop", "chin", "dizzy", "curious", "think", "sleep", "wake", "tail_pat"],
                         "description": "Expression or animation to play immediately."
                     },
                     "text": { "type": "string", "description": "Optional floating bubble message to show with the action." },
@@ -2198,6 +2713,50 @@ fn tool_definitions() -> Value {
                     "session": { "type": "string", "description": "Optional session key for multi-session stacked bubbles." },
                     "sound": { "type": "boolean", "description": "Play a gentle sound if enabled." },
                     "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 60000 }
+                }
+            }
+        },
+        {
+            "name": "get_piano_score_schema",
+            "description": "Return the KuroCat 3D Piano score format guide (kurocat-piano-v2 chord+melody auto-arranger JSON & Standard MIDI import workflow) before calling learn_piano_song.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "learn_piano_song",
+            "description": "Teach the running KuroCat 3D desktop pet a new piano song in the background (accepts kurocat-piano-v2/v1 JSON in scoreJson, raw .mid Base64 in midiBase64, or a local .mid file path in midiPath). Automatically pushes the song to the live desktop pet and starts performing when playNow=true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Clean song title shown in the piano repertoire and 9:16 Rhythm Result Poster (e.g. '红尘客栈', without '.mid' or dataset tags)." },
+                    "composer": { "type": "string", "description": "Clean artist or composer name shown on the 9:16 Rhythm Result Poster (e.g. '周杰伦', '肖邦'; omit technical suffixes like 'POP909 #710' or '原版钢琴 MIDI')." },
+                    "scoreJson": {
+                        "description": "Compact kurocat-piano-v2 (recommended: bars with chord + mel) or v1 JSON object/string. Call get_piano_score_schema first for exact format."
+                    },
+                    "midiBase64": { "type": "string", "description": "Base64-encoded Standard MIDI File (.mid, max 512 KB)." },
+                    "midiPath": { "type": "string", "description": "Absolute local path to a Standard MIDI File (.mid/.midi, max 512 KB)." },
+                    "playNow": { "type": "boolean", "description": "Immediately open 3D Piano Hall (if needed) and start playing this song (default: true)." }
+                }
+            }
+        },
+        {
+            "name": "list_piano_songs",
+            "description": "List all custom piano songs taught via AI / MCP currently stored in KuroCat.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "delete_piano_song",
+            "description": "Delete a custom AI/MCP-learned piano song by its id.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string", "description": "Custom song id returned by learn_piano_song or list_piano_songs." }
                 }
             }
         }
@@ -2327,6 +2886,9 @@ fn execute_tool(
             }
             let mut s = load_settings();
             s.cat_breed = id.clone();
+            if id == "naiwa" && s.render_mode == "2d" {
+                s.render_mode = "3d".to_string();
+            }
             save_settings(&s);
             on_change();
             ok_text(json!({
@@ -2403,15 +2965,24 @@ fn execute_tool(
             if let Some(opacity) = args.get("opacity").and_then(|v| v.as_f64()) {
                 s.opacity = crate::config::normalize_opacity(opacity);
             }
+            let mut explicit_render_mode = false;
             if let Some(rm) = args.get("renderMode").and_then(|v| v.as_str()) {
+                explicit_render_mode = true;
                 s.render_mode = crate::config::normalize_render_mode(rm);
+            }
+            if s.render_mode == "2d" && s.cat_breed == "naiwa" {
+                if explicit_render_mode {
+                    s.cat_breed = "black".to_string();
+                } else {
+                    s.render_mode = "3d".to_string();
+                }
             }
             if let Some(cc) = args.get("collarColor").and_then(|v| v.as_str()) {
                 s.collar_color = crate::config::normalize_collar_color(cc);
             }
             let nt_opt = args.get("nameTagText").and_then(|v| v.as_str());
             let nm_opt = args.get("nameTagMaterial").and_then(|v| v.as_str());
-            if (nt_opt.is_some() || nm_opt.is_some()) && s.cat_breed != "dafeiyu" {
+            if (nt_opt.is_some() || nm_opt.is_some()) && !crate::cats::is_non_cat_breed(&s.cat_breed) {
                 let breed_id = s.cat_breed.clone();
                 let eff_locale = crate::i18n::effective_locale(&s.language);
                 let entry = s.cat_name_tags.entry(breed_id.clone()).or_insert_with(|| {
@@ -2566,13 +3137,67 @@ fn execute_tool(
                 Some("MCP")
             };
             let Some(ev) = parse_hook_payload(args, default_src, None, None) else {
-                return err_text("Invalid 'action'. Expected one of: happy, pet, angry, boop, chin, dizzy, curious, sleep, wake, tail_pat.");
+                return err_text("Invalid 'action'. Expected one of: happy, pet, angry, boop, chin, dizzy, curious, think, sleep, wake, tail_pat.");
             };
             on_agent_event(ev.clone());
             ok_text(json!({
                 "status": "dispatched",
                 "event": ev
             }))
+        }
+        "get_piano_score_schema" => ok_text(crate::piano_scores::piano_score_schema_guide()),
+        "learn_piano_song" => match crate::piano_scores::learn_piano_song_from_mcp(args) {
+            Ok((entry, total, play_now)) => {
+                on_change();
+                ok_text(json!({
+                    "status": "learned",
+                    "id": entry.id,
+                    "title": entry.title,
+                    "composer": entry.composer,
+                    "kind": entry.kind,
+                    "playNow": play_now,
+                    "customSongsCount": total
+                }))
+            }
+            Err(e) => err_text(&e),
+        },
+        "list_piano_songs" => {
+            let store = crate::piano_scores::load_piano_score_store();
+            let list: Vec<Value> = store
+                .scores
+                .iter()
+                .map(|s| {
+                    json!({
+                        "id": s.id,
+                        "title": s.title,
+                        "composer": s.composer,
+                        "kind": s.kind,
+                        "createdAt": s.created_at,
+                        "source": s.source,
+                    })
+                })
+                .collect();
+            ok_text(json!({
+                "count": list.len(),
+                "songs": list,
+                "storagePath": crate::piano_scores::piano_scores_path().to_string_lossy()
+            }))
+        }
+        "delete_piano_song" => {
+            let Some(id) = args.get("id").and_then(|v| v.as_str()) else {
+                return err_text("Missing 'id' argument.");
+            };
+            match crate::piano_scores::delete_piano_score(id) {
+                Ok(store) => {
+                    on_change();
+                    ok_text(json!({
+                        "status": "deleted",
+                        "id": id,
+                        "remaining": store.scores.len()
+                    }))
+                }
+                Err(e) => err_text(&e),
+            }
         }
         _ => err_text(&format!("Unknown tool: {}", name)),
     }
@@ -2612,7 +3237,7 @@ pub fn handle_jsonrpc(
                     "name": SERVER_NAME,
                     "version": crate::updater::CURRENT_VERSION
                 },
-                "instructions": "Use get_cat_schema to inspect the custom cat skin format (including faceShape, jawSquareness, earShape, eyeSquint, and spots[]), upsert_cat or patch_cat to customize the live desktop pet in 2D & 3D, and set_agent_status / trigger_action to animate the pet as a real-time AI coding companion."
+                "instructions": "Use get_cat_schema to inspect the custom cat skin format (including faceShape, jawSquareness, earShape, eyeSquint, and spots[]), upsert_cat or patch_cat to customize the live desktop pet in 2D & 3D, set_agent_status / trigger_action to animate the pet as a real-time AI coding companion, and get_piano_score_schema / learn_piano_song to teach the 3D cat new piano songs (via kurocat-piano-v2 JSON or Standard MIDI .mid) and play them live on the desktop."
             }))
         }
         "ping" => Ok(json!({})),
@@ -2823,6 +3448,7 @@ fn sanitize_direct_agent_event(mut ev: AgentCompanionEvent) -> Option<AgentCompa
     ev.text = ev.text.as_deref().and_then(|s| clean_short_text(s, 72));
     ev.tool = ev.tool.as_deref().and_then(|s| clean_short_text(s, 36));
     ev.ttl_ms = ev.ttl_ms.map(|v| v.clamp(1_000, 300_000));
+    sanitize_usage_fields(&mut ev);
     if ev.ts == 0 {
         ev.ts = now_epoch_ms();
     }
@@ -3042,6 +3668,7 @@ fn handle_http_conn(
                 if ev.session.is_none() {
                     ev.session = session_q.clone();
                 }
+                attach_usage_from_raw(&mut ev, &parsed);
                 sanitize_direct_agent_event(ev).map(|clean| {
                     on_agent_event(clean.clone());
                     clean
@@ -3157,7 +3784,7 @@ mod tests {
     #[test]
     fn codex_mcp_hooks_dispatch_status_without_a_hook_decision() {
         let hooks: Value = serde_json::from_str(include_str!("codex_hooks.json")).unwrap();
-        for (event, expected) in [("UserPromptSubmit", "working"), ("PreToolUse", "working"),
+        for (event, expected) in [("UserPromptSubmit", "thinking"), ("PreToolUse", "working"),
             ("PermissionRequest", "waiting"), ("PostToolUse", "error"), ("Interrupt", "idle"), ("Stop", "done")] {
             let handler = &hooks[event][0]["hooks"][0];
             assert_eq!(handler["type"], "mcp_tool");
@@ -3167,6 +3794,9 @@ mod tests {
             let result = execute_tool(handler["tool"].as_str().unwrap(), &args, &|| {}, &|ev| {
                 calls.set(calls.get() + 1);
                 assert_eq!(ev.status.as_deref(), Some(expected));
+                if event == "UserPromptSubmit" {
+                    assert_eq!(ev.auto_type, Some(false));
+                }
                 assert_eq!(ev.identity.session_id.as_deref(), Some("test-thread"));
             });
             assert_eq!(calls.get(), 1);
@@ -3417,8 +4047,9 @@ mod tests {
         });
         let ev = parse_hook_payload(&pre_inv, None, None, None).unwrap();
         assert_eq!(ev.source.as_deref(), Some("Antigravity"));
-        assert_eq!(ev.status.as_deref(), Some("working"));
-        assert_eq!(ev.auto_type, Some(true));
+        assert_eq!(ev.status.as_deref(), Some("thinking"));
+        assert_eq!(ev.text.as_deref(), Some("思考中…"));
+        assert_eq!(ev.auto_type, Some(false));
 
         let post_edit = json!({
             "hookEventName": "PostToolUse",
@@ -3428,6 +4059,7 @@ mod tests {
         let ev2 = parse_hook_payload(&post_edit, None, None, None).unwrap();
         assert_eq!(ev2.status.as_deref(), Some("working"));
         assert_eq!(ev2.text.as_deref(), Some("写代码中…"));
+        assert_eq!(ev2.auto_type, Some(true));
 
         let post_err = json!({
             "hookEventName": "PostToolUse",
@@ -3593,7 +4225,8 @@ mod tests {
         });
         let ev_gem_before = parse_hook_payload(&gem_before, Some("Gemini"), None, None).unwrap();
         assert_eq!(ev_gem_before.source.as_deref(), Some("Gemini"));
-        assert_eq!(ev_gem_before.status.as_deref(), Some("working"));
+        assert_eq!(ev_gem_before.status.as_deref(), Some("thinking"));
+        assert_eq!(ev_gem_before.auto_type, Some(false));
 
         let gem_tool = json!({
             "hook_event_name": "BeforeTool",
@@ -3603,6 +4236,17 @@ mod tests {
         let ev_gem_tool = parse_hook_payload(&gem_tool, Some("Gemini"), None, None).unwrap();
         assert_eq!(ev_gem_tool.status.as_deref(), Some("working"));
         assert_eq!(ev_gem_tool.text.as_deref(), Some("写代码中…"));
+        assert_eq!(ev_gem_tool.auto_type, Some(true));
+
+        let gem_after_tool = json!({
+            "hook_event_name": "AfterTool",
+            "tool_name": "write_file",
+            "session_id": "gem-1"
+        });
+        let ev_gem_after_tool = parse_hook_payload(&gem_after_tool, Some("Gemini"), None, None).unwrap();
+        assert_eq!(ev_gem_after_tool.status.as_deref(), Some("thinking"));
+        assert_eq!(ev_gem_after_tool.text.as_deref(), Some("整理结果中…"));
+        assert_eq!(ev_gem_after_tool.auto_type, Some(false));
 
         let gem_after = json!({
             "hook_event_name": "AfterAgent",
@@ -3632,6 +4276,14 @@ mod tests {
         assert!(oc_js.contains("tool.execute.before"));
         assert!(oc_js.contains("session.idle"));
         assert!(oc_js.contains("permission.asked"));
+        // OpenCode 2.x requires a default export with an id and a setup()/effect() function;
+        // 1.x reads default.server().
+        assert!(oc_js.contains("export default {"));
+        assert!(oc_js.contains("OpenCode >= 1.3.4"));
+        assert!(oc_js.contains("id: 'kurocat'"));
+        assert!(oc_js.contains("setup,"));
+        assert!(oc_js.contains("server,"));
+        assert!(oc_js.contains("session.execution.succeeded"));
     }
 
     #[test]
@@ -3725,5 +4377,316 @@ mod tests {
                 .expect("valid JSON output");
         let cats = payload["cats"].as_array().expect("cats array");
         assert!(!cats.iter().any(|c| c["id"] == "shiba-inu" || c["id"] == "golden-retriever"));
+    }
+
+    #[test]
+    fn issue_247_usage_fields_parse_sanitize_and_expose_in_schema_and_dsh() {
+        // 1) Top-level camelCase on /hook status payload
+        let ev_camel = parse_hook_payload(
+            &json!({
+                "status": "done",
+                "source": "DeepSeek",
+                "cost": 0.0012,
+                "currency": "cny",
+                "inputTokens": 10_000,
+                "outputTokens": 800,
+                "cacheReadTokens": 50_000,
+                "cacheWriteTokens": 10_000
+            }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev_camel.cost, Some(0.0012));
+        assert_eq!(ev_camel.currency.as_deref(), Some("CNY"));
+        assert_eq!(ev_camel.input_tokens, Some(10_000));
+        assert_eq!(ev_camel.output_tokens, Some(800));
+        assert_eq!(ev_camel.cache_read_tokens, Some(50_000));
+        assert_eq!(ev_camel.cache_write_tokens, Some(10_000));
+
+        // 2) Snake_case + `total_cost_usd` implies USD + nested `usage`
+        let ev_nested = parse_hook_payload(
+            &json!({
+                "hook_event_name": "Stop",
+                "total_cost_usd": 0.045,
+                "usage": {
+                    "input_tokens": 1200,
+                    "output_tokens": 340,
+                    "cache_read_input_tokens": 8000,
+                    "cache_creation_input_tokens": 600
+                }
+            }),
+            Some("Claude"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev_nested.status.as_deref(), Some("done"));
+        assert_eq!(ev_nested.cost, Some(0.045));
+        assert_eq!(ev_nested.currency.as_deref(), Some("USD"));
+        assert_eq!(ev_nested.input_tokens, Some(1200));
+        assert_eq!(ev_nested.output_tokens, Some(340));
+        assert_eq!(ev_nested.cache_read_tokens, Some(8000));
+        assert_eq!(ev_nested.cache_write_tokens, Some(600));
+
+        // 3) Nested `data.usage` & `metrics`
+        let ev_data_usage = parse_hook_payload(
+            &json!({
+                "type": "turn/end",
+                "data": {
+                    "reason": { "kind": "completed" },
+                    "usage": {
+                        "totalCost": 0.0,
+                        "input_tokens": 500,
+                        "output_tokens": 120
+                    }
+                }
+            }),
+            Some("DeepSeek"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev_data_usage.cost, Some(0.0));
+        assert_eq!(ev_data_usage.input_tokens, Some(500));
+        assert_eq!(ev_data_usage.output_tokens, Some(120));
+
+        let ev_metrics = parse_hook_payload(
+            &json!({
+                "status": "done",
+                "metrics": {
+                    "total_cost_usd": 2.5,
+                    "currency": "eur",
+                    "inputTokens": 3000,
+                    "outputTokens": 700
+                }
+            }),
+            Some("Codex"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev_metrics.cost, Some(2.5));
+        assert_eq!(ev_metrics.currency.as_deref(), Some("EUR"));
+        assert_eq!(ev_metrics.input_tokens, Some(3000));
+        assert_eq!(ev_metrics.output_tokens, Some(700));
+
+        // 4) Direct /agent/event sanitization: NaN, negative, clamp, currency trim/uppercase, explicit 0.0
+        let direct_dirty = AgentCompanionEvent {
+            kind: "status".to_string(),
+            status: Some("done".to_string()),
+            cost: Some(f64::NAN),
+            currency: Some("  usd  ".to_string()),
+            input_tokens: Some(9_999_999_999),
+            output_tokens: Some(50),
+            cache_read_tokens: Some(2_000_000_000),
+            cache_write_tokens: Some(1_000_000_001),
+            ..Default::default()
+        };
+        let clean_nan = sanitize_direct_agent_event(direct_dirty).unwrap();
+        assert_eq!(clean_nan.cost, None);
+        assert_eq!(clean_nan.currency.as_deref(), Some("USD"));
+        assert_eq!(clean_nan.input_tokens, Some(1_000_000_000));
+        assert_eq!(clean_nan.output_tokens, Some(50));
+        assert_eq!(clean_nan.cache_read_tokens, Some(1_000_000_000));
+        assert_eq!(clean_nan.cache_write_tokens, Some(1_000_000_000));
+
+        let clean_neg = sanitize_direct_agent_event(AgentCompanionEvent {
+            kind: "status".to_string(),
+            status: Some("done".to_string()),
+            cost: Some(-0.5),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(clean_neg.cost, None);
+
+        let clean_clamp = sanitize_direct_agent_event(AgentCompanionEvent {
+            kind: "status".to_string(),
+            status: Some("done".to_string()),
+            cost: Some(5_000_000.0),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(clean_clamp.cost, Some(1_000_000.0));
+
+        let clean_zero = sanitize_direct_agent_event(AgentCompanionEvent {
+            kind: "status".to_string(),
+            status: Some("done".to_string()),
+            cost: Some(0.0),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(clean_zero.cost, Some(0.0));
+
+        // 5) MCP `set_agent_status` schema & JSON-RPC dispatch preserve all 6 usage fields
+        let tools = tool_definitions();
+        let set_status = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "set_agent_status")
+            .unwrap();
+        let props = set_status["inputSchema"]["properties"].as_object().unwrap();
+        for key in [
+            "cost",
+            "currency",
+            "inputTokens",
+            "outputTokens",
+            "cacheReadTokens",
+            "cacheWriteTokens",
+        ] {
+            assert!(props.contains_key(key), "set_agent_status schema missing {key}");
+        }
+
+        let captured = std::sync::Mutex::new(None);
+        let noop = || {};
+        let capture_ev = |ev: AgentCompanionEvent| {
+            *captured.lock().unwrap() = Some(ev);
+        };
+        let rpc = json!({
+            "jsonrpc": "2.0",
+            "id": 247,
+            "method": "tools/call",
+            "params": {
+                "name": "set_agent_status",
+                "arguments": {
+                    "status": "done",
+                    "cost": 0.0125,
+                    "currency": "USD",
+                    "inputTokens": 4000,
+                    "outputTokens": 900,
+                    "cacheReadTokens": 16000,
+                    "cacheWriteTokens": 500
+                }
+            }
+        });
+        let resp = handle_jsonrpc(&rpc, &noop, &capture_ev).unwrap();
+        assert_eq!(resp["result"]["isError"], json!(false));
+        let ev_rpc = captured.lock().unwrap().clone().expect("event dispatched");
+        assert_eq!(ev_rpc.cost, Some(0.0125));
+        assert_eq!(ev_rpc.currency.as_deref(), Some("USD"));
+        assert_eq!(ev_rpc.input_tokens, Some(4000));
+        assert_eq!(ev_rpc.output_tokens, Some(900));
+        assert_eq!(ev_rpc.cache_read_tokens, Some(16000));
+        assert_eq!(ev_rpc.cache_write_tokens, Some(500));
+
+        // 6) DSH bridge plugin template includes per-turn usage tracking and emission
+        let plugin_dir = ensure_dsh_bridge_plugin(27420).expect("dsh-plugin should materialize");
+        let idx = std::fs::read_to_string(plugin_dir.join("index.js")).unwrap();
+        for needle in [
+            "extractUsageSnapshot",
+            "accumulateStepUsage",
+            "resolveTurnUsage",
+            "rec.turnUsage = null",
+            "cacheReadTokens",
+            "cacheWriteTokens",
+            "inputTokens",
+            "outputTokens",
+        ] {
+            assert!(idx.contains(needle), "dsh-kurocat index.js missing {needle}");
+        }
+    }
+
+    #[test]
+    fn issue_250_thinking_lifecycle_split_and_think_action() {
+        // 1) Prompt-start hooks default to `thinking` + `auto_type: false`
+        for (key, ev_name, source) in [
+            ("hook_event_name", "UserPromptSubmit", Some("Claude")),
+            ("hookEventName", "PreInvocation", Some("Antigravity")),
+            ("hook_event_name", "BeforeSubmitPrompt", Some("Cursor")),
+            ("agent_action_name", "pre_user_prompt", Some("Windsurf")),
+            ("hook_event_name", "BeforeAgent", Some("Gemini")),
+        ] {
+            let mut map = serde_json::Map::new();
+            map.insert(key.to_string(), json!(ev_name));
+            let ev = parse_hook_payload(&Value::Object(map), source, None, None).unwrap();
+            assert_eq!(ev.status.as_deref(), Some("thinking"), "{ev_name} must map to thinking");
+            assert_eq!(ev.text.as_deref(), Some("思考中…"), "{ev_name} default text");
+            assert_eq!(ev.auto_type, Some(false), "{ev_name} must not auto-type by default");
+        }
+
+        // Explicit `autoType: true` override is still respected
+        let ev_override = parse_hook_payload(
+            &json!({ "hook_event_name": "UserPromptSubmit", "autoType": true }),
+            Some("Claude"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev_override.status.as_deref(), Some("thinking"));
+        assert_eq!(ev_override.auto_type, Some(true));
+
+        // 2) PostToolUse / AfterTool split by client PreToolUse capability
+        for client in ["Claude", "Codex", "WorkBuddy", "千问", "Gemini", "DeepSeek"] {
+            let ev = parse_hook_payload(
+                &json!({
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "Edit",
+                    "error": ""
+                }),
+                Some(client),
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(ev.status.as_deref(), Some("thinking"), "{client} PostToolUse -> thinking");
+            assert_eq!(ev.text.as_deref(), Some("整理结果中…"), "{client} PostToolUse text");
+            assert_eq!(ev.auto_type, Some(false), "{client} PostToolUse auto_type=false");
+        }
+
+        // Clients that intentionally omit PreToolUse stay `working` + `auto_type: true`
+        for client in ["Cursor", "Antigravity", "Copilot"] {
+            let ev = parse_hook_payload(
+                &json!({
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "edit_file",
+                    "error": ""
+                }),
+                Some(client),
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(ev.status.as_deref(), Some("working"), "{client} PostToolUse -> working");
+            assert_eq!(ev.text.as_deref(), Some("写代码中…"), "{client} PostToolUse tool label");
+            assert_eq!(ev.auto_type, Some(true), "{client} PostToolUse auto_type=true");
+        }
+
+        // PostToolUse with error STILL returns error even for Claude
+        let ev_err = parse_hook_payload(
+            &json!({
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "error": "command failed"
+            }),
+            Some("Claude"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev_err.status.as_deref(), Some("error"));
+
+        // 3) `"think"` & `"thinking"` actions normalize to `"think"` and appear in trigger_action schema
+        assert_eq!(normalize_action("think"), Some("think"));
+        assert_eq!(normalize_action("thinking"), Some("think"));
+        let ev_act = parse_hook_payload(&json!({ "action": "thinking" }), Some("MCP"), None, None).unwrap();
+        assert_eq!(ev_act.kind, "action");
+        assert_eq!(ev_act.action.as_deref(), Some("think"));
+
+        let tools = tool_definitions();
+        let trig = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "trigger_action")
+            .unwrap();
+        let actions: Vec<&str> = trig["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(actions.contains(&"think"), "trigger_action enum must include 'think'");
     }
 }

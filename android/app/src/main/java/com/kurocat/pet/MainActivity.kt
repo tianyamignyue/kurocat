@@ -77,6 +77,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
     private lateinit var swTypingSound: SwitchCompat
     private lateinit var swHeadphones: SwitchCompat
     private lateinit var swTablet: SwitchCompat
+    private lateinit var swNightLamp: SwitchCompat
     private lateinit var swFpsEco: SwitchCompat
     private lateinit var collarLabelView: TextView
     private lateinit var collarRowView: LinearLayout
@@ -84,19 +85,28 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
     private lateinit var swNameTag: SwitchCompat
     private lateinit var crownContainer: LinearLayout
     private lateinit var swWearCrown: SwitchCompat
+    private lateinit var diamondCrownContainer: LinearLayout
+    private lateinit var swWearDiamondCrown: SwitchCompat
+    private lateinit var santaHatContainer: LinearLayout
+    private lateinit var swWearSantaHat: SwitchCompat
     private lateinit var fishingCastsBadge: TextView
     private lateinit var fishingLuckyBadge: TextView
     private lateinit var btnFishingToggle: TextView
+    private lateinit var btnFishRuleCasual: TextView
+    private lateinit var btnFishRuleFocus: TextView
+    private lateinit var fishingRuleHintText: TextView
     private lateinit var btnFishModeAuto: TextView
     private lateinit var btnFishModeManual: TextView
-    private lateinit var swFishingTyping: SwitchCompat
     private lateinit var fishingTypingProgText: TextView
     private lateinit var goldRodContainer: LinearLayout
     private lateinit var swUseGoldRod: SwitchCompat
+    private lateinit var diamondRodContainer: LinearLayout
+    private lateinit var swUseDiamondRod: SwitchCompat
     private lateinit var dexChickenPill: TextView
     private lateinit var dexSalmonPill: TextView
     private lateinit var dexLobsterPill: TextView
     private lateinit var dexCrownPill: TextView
+    private lateinit var dexDiamondCrownPill: TextView
 
     private val skinButtons = mutableMapOf<String, TextView>()
     private val langButtons = mutableMapOf<String, TextView>()
@@ -370,8 +380,10 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         startPreviewFishing()
     }
 
+    private fun isNonCatBreed(id: String): Boolean = id == "dafeiyu" || id == "naiwa"
+
     private fun startPreviewTreat() {
-        if (KuroPrefs.getBreed(this) == "dafeiyu") {
+        if (isNonCatBreed(KuroPrefs.getBreed(this))) {
             if (previewTreatActive) stopPreviewTreat()
             Toast.makeText(this, t("toast_treat_dafeiyu"), Toast.LENGTH_SHORT).show()
             return
@@ -381,20 +393,21 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             return
         }
         val curFlavor = KuroPrefs.getTreatFlavor(this)
-        val (consumed, updatedFishing) = KuroPrefs.consumeTreatForFeeding(this, curFlavor)
-        if (!consumed) {
+        val curFishing = KuroPrefs.getFishingState(this)
+        if (curFishing.treatStock(curFlavor) < 1) {
             Toast.makeText(this, t("toast_treat_empty"), Toast.LENGTH_SHORT).show()
-            refreshTreatUi(updatedFishing)
+            refreshTreatUi(curFishing)
             return
         }
         if (previewFishingActive) {
             stopPreviewFishing()
         }
-        syncPreviewFishingStateJs(updatedFishing)
-        KuroEventBus.postFishingStateChanged(updatedFishing, "native")
+        // Do NOT deduct treat stock upfront (#239): stock is consumed in `onAndroidTreatFinished`
+        // only once the cat actually finishes eating, then synced back via `onFishingStateChanged`.
+        syncPreviewFishingStateJs(curFishing)
         treatSessionId += 1
         previewTreatActive = true
-        refreshTreatUi(updatedFishing)
+        refreshTreatUi(curFishing)
         val flavor = JSONObject.quote(curFlavor)
         evalPreviewJs("window.KuroAndroid && window.KuroAndroid.startTreat($flavor, $treatSessionId);")
         if (::mainScrollView.isInitialized) {
@@ -442,13 +455,20 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         updatingUi = true
         try {
             val fishingLive = state.active || isAnyFishingActiveNow()
-            fishingCastsBadge.text = String.format(t("fishing_casts_fmt"), state.fishingCasts)
-            if (state.fishingCasts <= 0) {
-                fishingCastsBadge.setTextColor(0xFFFF9696.toInt())
-                fishingCastsBadge.background = roundedBg(0x26FF5C5C, 99)
-            } else {
+            val isFocusMode = state.ruleMode == "focus"
+            if (!isFocusMode) {
+                fishingCastsBadge.text = t("fishing_casts_casual")
                 fishingCastsBadge.setTextColor(0xFF0B0E15.toInt())
-                fishingCastsBadge.background = roundedBg(0xFFC8F538.toInt(), 99)
+                fishingCastsBadge.background = roundedBg(0xFF7DD3FC.toInt(), 99)
+            } else {
+                fishingCastsBadge.text = String.format(t("fishing_casts_fmt"), state.fishingCasts)
+                if (state.fishingCasts <= 0) {
+                    fishingCastsBadge.setTextColor(0xFFFF9696.toInt())
+                    fishingCastsBadge.background = roundedBg(0x26FF5C5C, 99)
+                } else {
+                    fishingCastsBadge.setTextColor(0xFF0B0E15.toInt())
+                    fishingCastsBadge.background = roundedBg(0xFFC8F538.toInt(), 99)
+                }
             }
 
             if (state.luckyCastsLeft > 0) {
@@ -468,13 +488,20 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
                 btnFishingToggle.background = roundedBg(0xFFC8F538.toInt(), 12)
             }
 
+            styleSeg(btnFishRuleCasual, !isFocusMode)
+            styleSeg(btnFishRuleFocus, isFocusMode)
+            if (isFocusMode) {
+                fishingRuleHintText.text = String.format(t("fishing_rule_focus_hint_fmt"), state.keysPerCast)
+                fishingRuleHintText.visibility = View.VISIBLE
+            } else {
+                fishingRuleHintText.text = t("fishing_rule_casual_hint")
+                fishingRuleHintText.visibility = View.GONE
+            }
+
             styleSeg(btnFishModeAuto, state.playMode != "manual")
             styleSeg(btnFishModeManual, state.playMode == "manual")
 
-            if (swFishingTyping.isChecked != state.typingCountEnabled) {
-                swFishingTyping.isChecked = state.typingCountEnabled
-            }
-            if (state.typingCountEnabled) {
+            if (isFocusMode) {
                 fishingTypingProgText.text = String.format(
                     t("fishing_typing_prog_fmt"),
                     state.typingProgress,
@@ -485,11 +512,17 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
                 fishingTypingProgText.visibility = View.GONE
             }
 
-            // Secret 1% unlocks: strictly hidden (View.GONE) until actually caught & unlocked!
+            // Secret 1% unlocks: strictly hidden (View.GONE) until actually caught & unlocked (shared across all skins incl. Naiwa)!
             crownContainer.visibility = if (state.crownUnlocked) View.VISIBLE else View.GONE
             val wearCrown = state.crownUnlocked && state.wearCrown
             if (swWearCrown.isChecked != wearCrown) {
                 swWearCrown.isChecked = wearCrown
+            }
+
+            diamondCrownContainer.visibility = if (state.diamondCrownUnlocked) View.VISIBLE else View.GONE
+            val wearDiamondCrown = state.diamondCrownUnlocked && state.wearDiamondCrown
+            if (swWearDiamondCrown.isChecked != wearDiamondCrown) {
+                swWearDiamondCrown.isChecked = wearDiamondCrown
             }
 
             goldRodContainer.visibility = if (state.goldRodUnlocked) View.VISIBLE else View.GONE
@@ -498,11 +531,35 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
                 swUseGoldRod.isChecked = useGoldRod
             }
 
+            diamondRodContainer.visibility = if (state.diamondRodUnlocked) View.VISIBLE else View.GONE
+            val useDiamondRod = state.diamondRodUnlocked && state.useDiamondRod
+            if (swUseDiamondRod.isChecked != useDiamondRod) {
+                swUseDiamondRod.isChecked = useDiamondRod
+            }
+
             dexChickenPill.text = String.format(t("fishing_dex_chicken_fmt"), state.dexDrumstick)
             dexSalmonPill.text = String.format(t("fishing_dex_salmon_fmt"), state.dexSalmon)
             dexLobsterPill.text = String.format(t("fishing_dex_lobster_fmt"), state.dexLobster)
             dexCrownPill.text = t("fishing_dex_crown")
             dexCrownPill.visibility = if (state.crownUnlocked) View.VISIBLE else View.GONE
+            dexDiamondCrownPill.text = t("fishing_dex_diamond_crown")
+            dexDiamondCrownPill.visibility = if (state.diamondCrownUnlocked) View.VISIBLE else View.GONE
+        } finally {
+            updatingUi = prevUpdating
+        }
+    }
+
+    private fun refreshKnittingUi(state: KuroKnittingState = KuroPrefs.getKnittingState(this)) {
+        if (!::santaHatContainer.isInitialized || !::swWearSantaHat.isInitialized) return
+        val prevUpdating = updatingUi
+        updatingUi = true
+        try {
+            // Secret 1.5h rest-time knitted Santa Hat: strictly hidden (View.GONE) until actually unlocked!
+            santaHatContainer.visibility = if (state.santaHatUnlocked) View.VISIBLE else View.GONE
+            val wearHat = state.santaHatUnlocked && state.wearSantaHat
+            if (swWearSantaHat.isChecked != wearHat) {
+                swWearSantaHat.isChecked = wearHat
+            }
         } finally {
             updatingUi = prevUpdating
         }
@@ -660,6 +717,19 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
                     }
 
                     @JavascriptInterface
+                    fun getFishingStateJson(): String =
+                        KuroPrefs.fishingStateToJson(
+                            KuroPrefs.getFishingState(this@MainActivity),
+                            forceInactive = !previewFishingActive
+                        ).toString()
+
+                    @JavascriptInterface
+                    fun getKnittingStateJson(): String =
+                        KuroPrefs.knittingStateToJson(
+                            KuroPrefs.getKnittingState(this@MainActivity)
+                        ).toString()
+
+                    @JavascriptInterface
                     fun onFishingStateChanged(json: String) {
                         runOnUiThread {
                             val st = KuroPrefs.mergeFishingStateFromJson(this@MainActivity, json)
@@ -672,7 +742,27 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
                             KuroEventBus.postFishingStateChanged(st, "preview")
                             refreshFishingUi(st)
                             refreshTreatUi(st)
+                            if (st.wearCrown) {
+                                refreshKnittingUi()
+                            }
                         }
+                    }
+
+                    @JavascriptInterface
+                    fun onKnittingStateChanged(json: String) {
+                        runOnUiThread {
+                            val next = KuroPrefs.mergeKnittingStateFromJson(this@MainActivity, json)
+                            KuroEventBus.postKnittingStateChanged(next, "preview")
+                            refreshKnittingUi(next)
+                            if (next.wearSantaHat) {
+                                refreshFishingUi()
+                            }
+                        }
+                    }
+
+                    @JavascriptInterface
+                    fun onSantaBubbleVisible(visible: Boolean) {
+                        // Preview WebView handles tapping × via onPreviewTouch -> tapAt
                     }
                 }, "KuroAndroidHost")
                 webViewClient = object : WebViewClient() {
@@ -846,7 +936,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
                 }
                 setOnClickListener {
                     KuroPrefs.setBreed(this@MainActivity, skin.id)
-                    if (skin.id == "dafeiyu" && previewTreatActive) {
+                    if (isNonCatBreed(skin.id) && previewTreatActive) {
                         stopPreviewTreat()
                     }
                     KuroEventBus.postSettingsChanged()
@@ -949,8 +1039,59 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             evalPreviewJs("window.KuroAndroid && window.KuroAndroid.setWearCrown($checked);")
             KuroEventBus.postOverlayFishingCommand("toggle-crown", checked.toString())
             refreshFishingUi(next)
+            if (checked) {
+                refreshKnittingUi()
+            }
         }
         skinCard.addView(crownContainer)
+
+        // Secret Diamond Crown toggle — strictly hidden (View.GONE) until unlocked by fishing!
+        diamondCrownContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        swWearDiamondCrown = addSwitchRow(
+            diamondCrownContainer,
+            t("sw_diamond_crown_title"),
+            t("sw_diamond_crown_desc")
+        ) { checked ->
+            val next = KuroPrefs.setFishingWearDiamondCrown(this, checked)
+            evalPreviewJs("window.KuroAndroid && window.KuroAndroid.setWearDiamondCrown($checked);")
+            KuroEventBus.postOverlayFishingCommand("toggle-diamond-crown", checked.toString())
+            refreshFishingUi(next)
+            if (checked) {
+                refreshKnittingUi()
+            }
+        }
+        skinCard.addView(diamondCrownContainer)
+
+        // Secret 1.5h Handmade Knitted Santa Hat toggle — strictly hidden (View.GONE) until unlocked!
+        santaHatContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        swWearSantaHat = addSwitchRow(
+            santaHatContainer,
+            t("sw_santa_hat_title"),
+            t("sw_santa_hat_desc")
+        ) { checked ->
+            val next = KuroPrefs.setKnittingWearSantaHat(this, checked)
+            evalPreviewJs("window.KuroAndroid && window.KuroAndroid.setWearSantaHat($checked);")
+            KuroEventBus.postOverlayKnittingCommand("toggle-santa-hat", checked.toString())
+            refreshKnittingUi(next)
+            if (checked) {
+                refreshFishingUi()
+            }
+        }
+        skinCard.addView(santaHatContainer)
 
         addSubLabel(skinCard, t("label_treat"))
         val treatFlavorRow = LinearLayout(this).apply {
@@ -968,6 +1109,9 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         ).forEach { (flavor, label) ->
             val b = makeSegButton(label) {
                 KuroPrefs.setTreatFlavor(this, flavor)
+                if (previewTreatActive) {
+                    stopPreviewTreat()
+                }
                 refreshAllUi()
             }
             treatFlavorButtons[flavor] = b
@@ -1054,7 +1198,52 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         }
         fishingCard.addView(btnFishingToggle)
 
-        addSubLabel(fishingCard, t("label_fishing_mode"), topMarginDp = 12)
+        addSubLabel(fishingCard, t("label_fishing_rule_mode"), topMarginDp = 12)
+        val fishRuleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        btnFishRuleCasual = makeSegButton(t("fishing_rule_casual")) {
+            val next = KuroPrefs.setFishingRuleMode(this, "casual")
+            evalPreviewJs("window.KuroAndroid && window.KuroAndroid.setFishingRuleMode('casual');")
+            KuroEventBus.postOverlayFishingCommand("set-rule-mode", "casual")
+            refreshFishingUi(next)
+        }
+        btnFishRuleFocus = makeSegButton(t("fishing_rule_focus")) {
+            val next = KuroPrefs.setFishingRuleMode(this, "focus")
+            evalPreviewJs("window.KuroAndroid && window.KuroAndroid.setFishingRuleMode('focus');")
+            KuroEventBus.postOverlayFishingCommand("set-rule-mode", "focus")
+            refreshFishingUi(next)
+        }
+        fishRuleRow.addView(btnFishRuleCasual)
+        fishRuleRow.addView(btnFishRuleFocus)
+        fishingCard.addView(fishRuleRow)
+
+        fishingRuleHintText = TextView(this).apply {
+            text = t("fishing_rule_casual_hint")
+            visibility = View.GONE
+            setTextColor(0xFF8E9DB6.toInt())
+            textSize = 11f
+            setPadding(0, dp(6), 0, 0)
+        }
+        fishingCard.addView(fishingRuleHintText)
+
+        fishingTypingProgText = TextView(this).apply {
+            text = ""
+            visibility = View.GONE
+            setTextColor(0xFFC8F538.toInt())
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(4), 0, 0)
+        }
+        fishingCard.addView(fishingTypingProgText)
+
+        addDivider(fishingCard)
+
+        addSubLabel(fishingCard, t("label_fishing_mode"), topMarginDp = 10)
         val fishModeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -1078,27 +1267,6 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         fishModeRow.addView(btnFishModeManual)
         fishingCard.addView(fishModeRow)
 
-        addDivider(fishingCard)
-        swFishingTyping = addSwitchRow(
-            fishingCard,
-            t("sw_fishing_typing_title"),
-            t("sw_fishing_typing_desc")
-        ) { checked ->
-            val next = KuroPrefs.setFishingTypingCountEnabled(this, checked)
-            evalPreviewJs("window.KuroAndroid && window.KuroAndroid.setFishingTypingCount($checked);")
-            KuroEventBus.postOverlayFishingCommand("set-typing-count", checked.toString())
-            refreshFishingUi(next)
-        }
-        fishingTypingProgText = TextView(this).apply {
-            text = ""
-            visibility = View.GONE
-            setTextColor(0xFFC8F538.toInt())
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(6), 0, 0)
-        }
-        fishingCard.addView(fishingTypingProgText)
-
         // Secret Golden Rod toggle — strictly hidden (View.GONE) until unlocked by fishing!
         goldRodContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1121,6 +1289,28 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         }
         fishingCard.addView(goldRodContainer)
 
+        // Secret Diamond Rod toggle — strictly hidden (View.GONE) until unlocked by fishing!
+        diamondRodContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        addDivider(diamondRodContainer)
+        swUseDiamondRod = addSwitchRow(
+            diamondRodContainer,
+            t("sw_diamond_rod_title"),
+            t("sw_diamond_rod_desc")
+        ) { checked ->
+            val next = KuroPrefs.setFishingUseDiamondRod(this, checked)
+            evalPreviewJs("window.KuroAndroid && window.KuroAndroid.setUseDiamondRod($checked);")
+            KuroEventBus.postOverlayFishingCommand("toggle-diamond-rod", checked.toString())
+            refreshFishingUi(next)
+        }
+        fishingCard.addView(diamondRodContainer)
+
         val dexRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1129,15 +1319,21 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        fun makeDexPill(gold: Boolean = false): TextView = TextView(this).apply {
+        fun makeDexPill(gold: Boolean = false, diamond: Boolean = false): TextView = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (gold) 0xFFFEF08A.toInt() else 0xFFDCE4F2.toInt())
-            background = if (gold) {
-                roundedBg(0x2AFACC15, 9, 0x55FACC15, 1)
-            } else {
-                roundedBg(0x14FFFFFF, 9, 0x20FFFFFF, 1)
+            setTextColor(
+                when {
+                    diamond -> 0xFFA5F3FC.toInt()
+                    gold -> 0xFFFEF08A.toInt()
+                    else -> 0xFFDCE4F2.toInt()
+                }
+            )
+            background = when {
+                diamond -> roundedBg(0x2622D3EE, 9, 0x5538BDF8, 1)
+                gold -> roundedBg(0x2AFACC15, 9, 0x55FACC15, 1)
+                else -> roundedBg(0x14FFFFFF, 9, 0x20FFFFFF, 1)
             }
             setPadding(dp(6), dp(6), dp(6), dp(6))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -1148,10 +1344,12 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         dexSalmonPill = makeDexPill()
         dexLobsterPill = makeDexPill()
         dexCrownPill = makeDexPill(gold = true).apply { visibility = View.GONE }
+        dexDiamondCrownPill = makeDexPill(diamond = true).apply { visibility = View.GONE }
         dexRow.addView(dexChickenPill)
         dexRow.addView(dexSalmonPill)
         dexRow.addView(dexLobsterPill)
         dexRow.addView(dexCrownPill)
+        dexRow.addView(dexDiamondCrownPill)
         fishingCard.addView(dexRow)
         root.addView(fishingCard)
 
@@ -1499,6 +1697,15 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             t("sw_tablet_desc")
         ) { checked ->
             KuroPrefs.setTabletEnabled(this, checked)
+            KuroEventBus.postSettingsChanged()
+        }
+        addDivider(switchCard)
+        swNightLamp = addSwitchRow(
+            switchCard,
+            t("sw_night_lamp_title"),
+            t("sw_night_lamp_desc")
+        ) { checked ->
+            KuroPrefs.setCompanionNightLampEnabled(this, checked)
             KuroEventBus.postSettingsChanged()
         }
         addDivider(switchCard)
@@ -1856,7 +2063,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             }
 
             val curBreed = KuroPrefs.getBreed(this)
-            if (curBreed == "dafeiyu" && previewTreatActive) {
+            if (isNonCatBreed(curBreed) && previewTreatActive) {
                 stopPreviewTreat()
             }
             KuroPrefs.SKINS.forEach { skin ->
@@ -1876,7 +2083,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             styleSeg(btnRender2d, curRender == "2d")
 
             val curCollar = KuroPrefs.getCollarColor(this)
-            val collarAllowed = curBreed != "dafeiyu"
+            val collarAllowed = !isNonCatBreed(curBreed)
             collarLabelView.visibility = if (collarAllowed) View.VISIBLE else View.GONE
             collarRowView.visibility = if (collarAllowed) View.VISIBLE else View.GONE
             collarButtons.forEach { (id, tv) -> styleSeg(tv, id == curCollar) }
@@ -1889,6 +2096,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             val fishingState = KuroPrefs.getFishingState(this).copy(active = isAnyFishingActiveNow())
             refreshTreatUi(fishingState)
             refreshFishingUi(fishingState)
+            refreshKnittingUi()
 
             val curLayout = KuroPrefs.getLayout(this)
             styleSeg(btnLayout65, curLayout == "65")
@@ -1961,6 +2169,9 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
             if (swTablet.isChecked != KuroPrefs.isTabletEnabled(this)) {
                 swTablet.isChecked = KuroPrefs.isTabletEnabled(this)
             }
+            if (swNightLamp.isChecked != KuroPrefs.isCompanionNightLampEnabled(this)) {
+                swNightLamp.isChecked = KuroPrefs.isCompanionNightLampEnabled(this)
+            }
             val fpsEco = KuroPrefs.getFpsCap(this) == 30
             if (swFpsEco.isChecked != fpsEco) {
                 swFpsEco.isChecked = fpsEco
@@ -2004,6 +2215,12 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         val json = KuroPrefs.fishingStateToJson(state, forceInactive = !previewFishingActive).toString()
         val escaped = JSONObject.quote(json)
         evalPreviewJs("window.KuroAndroid && window.KuroAndroid.syncFishingState($escaped);")
+    }
+
+    private fun syncPreviewKnittingStateJs(state: KuroKnittingState) {
+        val json = KuroPrefs.knittingStateToJson(state).toString()
+        val escaped = JSONObject.quote(json)
+        evalPreviewJs("window.KuroAndroid && window.KuroAndroid.syncKnittingState($escaped);")
     }
 
     override fun onTypingBurst(count: Int, kind: String) {
@@ -2056,5 +2273,18 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
         val effective = state.copy(active = state.active || isAnyFishingActiveNow())
         refreshFishingUi(effective)
         refreshTreatUi(effective)
+        if (state.wearCrown || state.wearDiamondCrown) {
+            refreshKnittingUi()
+        }
+    }
+
+    override fun onKnittingStateChanged(state: KuroKnittingState, source: String) {
+        if (source != "preview") {
+            syncPreviewKnittingStateJs(state)
+        }
+        refreshKnittingUi(state)
+        if (state.wearSantaHat) {
+            refreshFishingUi()
+        }
     }
 }

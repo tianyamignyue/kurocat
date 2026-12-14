@@ -4,6 +4,10 @@
 
 Un gato de escritorio transparente que reacciona al teclado y al ratón y muestra el progreso de cada sesión de programación con IA.
 
+## V5.2.4_r01
+
+Esta versión añade piano, modo de ritmo, acuario, habilidades y aspectos de la comunidad e interfaz en árabe. Más detalles y créditos en [KuroCat](https://github.com/qianyiai/KuroCat/blob/9c36c2280d9a8015676aabfae67f3facd1123a65/docs/i18n/README.es.md).
+
 ## Cambios en V5.1.9_r01
 
 - Cada sesión tiene una barra con su nombre. El gato señala los cambios con la pata y barre las barras para ocultarlas. La escritura automática tiene su propio interruptor.

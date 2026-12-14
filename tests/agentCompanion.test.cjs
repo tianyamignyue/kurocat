@@ -5,6 +5,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const ts = require('typescript');
+const messages = require('../locales/zh-CN.json');
+
+function translate(key, params = {}) {
+  const message = key.split('.').reduce((value, part) => value?.[part], messages) ?? key;
+  return message.replace(/\{(\w+)\}/g, (match, name) => params[name] ?? match);
+}
 
 function compile(name) {
   return ts.transpileModule(
@@ -71,6 +77,7 @@ function harness(is3d = false, autoTypingEnabled = true, isTypingBlocked) {
     exports: {}, require: module => module === './pointingAction'
       ? { POINT_DURATION_MS: 1100, triggerSweep: target => target.triggerPointAt() }
       : module === './agentCompanionLabel' ? labels.exports
+      : module === './i18n' ? { t: translate }
       : ({ catAudio: { playAgentNotice: kind => sounds.push(kind) } }),
     Math: Object.assign(Object.create(Math), { random: () => 0 }),
     performance: { now: () => now },
@@ -307,12 +314,16 @@ test('children remain inside their session and retain position when the parent e
   const h = harness();
   h.send('Codex', 'working', { sessionId: 'first' });
   h.send('Codex', 'working', { sessionId: 'second' });
-  h.send('Codex', 'waiting', { sessionId: 'first', agentId: 'child', parentAgentId: 'main' });
+  h.send('Codex', 'waiting', {
+    sessionId: 'first', agentId: 'child', parentAgentId: 'main', inputTokens: 20, cacheReadTokens: 80,
+  });
   h.advance(3400);
   assert.equal(h.bubble.children.length, 2);
   const first = h.bubble.children[0];
   assert.match(first.textContent, /子任务：等你确认/);
-  assert.match(first.lastElementChild.textContent, /1 个待确认/);
+  const summary = first.children.find(el => el.className === 'agent-session-children');
+  assert.match(summary.textContent, /1 个待确认/);
+  assert.match(first.lastElementChild.textContent, /缓存 80%/);
   h.send('Codex', 'done', { sessionId: 'first', ttlMs: 1200 });
   h.advance(1300);
   assert.equal(h.bubble.children[0], first);

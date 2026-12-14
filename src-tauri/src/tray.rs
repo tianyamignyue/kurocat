@@ -84,6 +84,7 @@ struct TrayCheckHandles {
     lang_pt_br: CheckMenuItem<Wry>,
     lang_ru_ru: CheckMenuItem<Wry>,
     lang_de_de: CheckMenuItem<Wry>,
+    lang_ar_eg: CheckMenuItem<Wry>,
 }
 
 fn active_handles() -> &'static Mutex<Option<TrayCheckHandles>> {
@@ -131,17 +132,32 @@ fn build_breed_submenu(
     app: &AppHandle,
     lang: &str,
     active_breed: &str,
+    hide_naiwa: bool,
 ) -> tauri::Result<(Submenu<Wry>, Vec<(String, CheckMenuItem<Wry>)>)> {
     let cats = all_cats();
+    let pinned_first_ids: std::collections::HashSet<String> = crate::wardrobe::load_wardrobe_state()
+        .imported_skins
+        .into_iter()
+        .filter(|s| s.pinned_first)
+        .map(|s| s.id)
+        .collect();
+    let mut pinned: Vec<CatSkinConfig> = Vec::new();
     let mut builtins: Vec<CatSkinConfig> = Vec::new();
     let mut customs: Vec<CatSkinConfig> = Vec::new();
     for cat in cats {
-        if cat.builtin {
+        if hide_naiwa && cat.id == "naiwa" {
+            continue;
+        }
+        if pinned_first_ids.contains(&cat.id) {
+            pinned.push(cat);
+        } else if cat.builtin {
             builtins.push(cat);
         } else {
             customs.push(cat);
         }
     }
+    pinned.extend(builtins);
+    let builtins = pinned;
 
     let mut handles: Vec<(String, CheckMenuItem<Wry>)> = Vec::new();
     let mut builtin_items: Vec<CheckMenuItem<Wry>> = Vec::with_capacity(builtins.len());
@@ -239,7 +255,9 @@ pub fn sync_checkmarks(s: &AppSettings) {
         .ok()
         .and_then(|guard| guard.clone());
     if let Some(h) = handles {
-        let _ = h.feed_treat.set_enabled(s.cat_breed != "dafeiyu");
+        let _ = h
+            .feed_treat
+            .set_enabled(!crate::cats::is_non_cat_breed(&s.cat_breed));
         let _ = h.click_through.set_checked(s.click_through_locked);
         let _ = h.hover_fade_off.set_checked(s.hover_fade_mode == "off");
         let _ = h.hover_fade_ctrl.set_checked(s.hover_fade_mode == "ctrl");
@@ -322,6 +340,7 @@ pub fn sync_checkmarks(s: &AppSettings) {
         let _ = h.lang_pt_br.set_checked(s.language == "pt-BR");
         let _ = h.lang_ru_ru.set_checked(s.language == "ru-RU");
         let _ = h.lang_de_de.set_checked(s.language == "de-DE");
+        let _ = h.lang_ar_eg.set_checked(s.language == "ar-EG");
     }
 }
 
@@ -342,7 +361,7 @@ fn build_tray_menu(
         app,
         "feed_treat",
         t(lang, "tray.feed_treat"),
-        initial.cat_breed != "dafeiyu",
+        !crate::cats::is_non_cat_breed(&initial.cat_breed),
         None::<&str>,
     )?;
     let toggle_show = MenuItem::with_id(app, "toggle_show", t(lang, "tray.toggle_show"), true, None::<&str>)?;
@@ -673,7 +692,9 @@ fn build_tray_menu(
         ],
     )?;
 
-    let (breed_menu, breed_items) = build_breed_submenu(app, lang, &initial.cat_breed)?;
+    let hide_naiwa = initial.render_mode == "2d";
+    let (breed_menu, breed_items) =
+        build_breed_submenu(app, lang, &initial.cat_breed, hide_naiwa)?;
 
     let scale_25 = CheckMenuItem::with_id(app, "scale_25", t(lang, "tray.scale_25"), true, (initial.scale - 0.25).abs() < 0.015, None::<&str>)?;
     let scale_50 = CheckMenuItem::with_id(app, "scale_50", t(lang, "tray.scale_50"), true, (initial.scale - 0.50).abs() < 0.015, None::<&str>)?;
@@ -760,6 +781,7 @@ fn build_tray_menu(
     let lang_pt_br = CheckMenuItem::with_id(app, "lang_pt-BR", "Português", true, initial.language == "pt-BR", None::<&str>)?;
     let lang_ru_ru = CheckMenuItem::with_id(app, "lang_ru-RU", "Русский", true, initial.language == "ru-RU", None::<&str>)?;
     let lang_de_de = CheckMenuItem::with_id(app, "lang_de-DE", "Deutsch", true, initial.language == "de-DE", None::<&str>)?;
+    let lang_ar_eg = CheckMenuItem::with_id(app, "lang_ar-EG", "العربية", true, initial.language == "ar-EG", None::<&str>)?;
     let lang_menu = Submenu::with_items(
         app,
         t(lang, "tray.lang_menu"),
@@ -776,6 +798,7 @@ fn build_tray_menu(
             &lang_pt_br,
             &lang_ru_ru,
             &lang_de_de,
+            &lang_ar_eg,
         ],
     )?;
 
@@ -1037,6 +1060,7 @@ fn build_tray_menu(
         lang_pt_br,
         lang_ru_ru,
         lang_de_de,
+        lang_ar_eg,
     };
 
     Ok((menu, handles))
@@ -1225,6 +1249,9 @@ fn apply_obs_eye_anchor_and_save(app: &AppHandle, anchor: &str) {
 }
 
 pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
+    if app.tray_by_id("kuro-tray").is_some() {
+        return Ok(());
+    }
     let custom_tray_menu = use_custom_webview_tray_menu();
     let native_menu = if custom_tray_menu {
         #[cfg(windows)]
@@ -1242,18 +1269,23 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
 
     let icon = Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
 
-    // Keep tray checkmarks synchronized when settings change from right-click menu, toast, or MCP.
-    app.listen("kuro-settings", move |ev| {
-        if let Ok(s) = serde_json::from_str::<AppSettings>(ev.payload()) {
-            sync_checkmarks(&s);
-        }
-    });
+    // Guard listener attachment so early-logon Windows tray retries never attach duplicates.
+    static TRAY_LISTENERS_ATTACHED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if !TRAY_LISTENERS_ATTACHED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        // Keep tray checkmarks synchronized when settings change from right-click menu, toast, or MCP.
+        app.listen("kuro-settings", move |ev| {
+            if let Ok(s) = serde_json::from_str::<AppSettings>(ev.payload()) {
+                sync_checkmarks(&s);
+            }
+        });
 
-    // Rebuild dynamic Pet Skin submenu whenever custom skins are added/updated/deleted via MCP.
-    let app_for_cats = app.clone();
-    app.listen("kuro-cats", move |_| {
-        refresh_tray_menu(&app_for_cats);
-    });
+        // Rebuild dynamic Pet Skin submenu whenever custom skins are added/updated/deleted via MCP.
+        let app_for_cats = app.clone();
+        app.listen("kuro-cats", move |_| {
+            refresh_tray_menu(&app_for_cats);
+        });
+    }
 
     let mut builder = TrayIconBuilder::with_id("kuro-tray")
         .icon(icon)
@@ -1717,6 +1749,7 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
                 "lang_pt-BR" => apply_language_and_save(app, "pt-BR"),
                 "lang_ru-RU" => apply_language_and_save(app, "ru-RU"),
                 "lang_de-DE" => apply_language_and_save(app, "de-DE"),
+                "lang_ar-EG" => apply_language_and_save(app, "ar-EG"),
                 "desktop_shortcut" => {
                     let _ = crate::config::create_desktop_shortcut();
                 }

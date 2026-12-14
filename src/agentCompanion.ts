@@ -1,5 +1,6 @@
 import { catAudio } from './audio';
-import { resolveDisplayLabel } from './agentCompanionLabel';
+import { formatAgentUsageMeta, localizeAgentStatusText, resolveDisplayLabel } from './agentCompanionLabel';
+import { t } from './i18n';
 import { POINT_DURATION_MS, triggerSweep, type PointingTarget } from './pointingAction';
 import './agentCompanion.css';
 import codexIcon from './assets/agents/codex.png';
@@ -16,6 +17,7 @@ export type AgentActionKind =
   | 'pet'
   | 'angry'
   | 'curious'
+  | 'think'
   | 'sleep'
   | 'wake'
   | 'tail_pat';
@@ -37,11 +39,18 @@ export interface AgentCompanionEvent {
   autoType?: boolean;
   sound?: boolean;
   ttlMs?: number;
+  cost?: number;
+  currency?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   ts?: number;
 }
 
 export interface AgentCompanionTarget extends PointingTarget {
-  onKeyDown(vk: number, repeat?: boolean): void;
+  onKeyDown(vk: number, repeat?: boolean, fromDirectClick?: boolean, synthetic?: boolean): void;
+  setThinkingMode?(active: boolean): void;
   onKeyUp(vk: number): void;
   triggerCuriousDemo(duration?: number): void;
   triggerCrossDemo(): void;
@@ -73,6 +82,8 @@ const RIGHT_CODING_VKS: readonly number[] = [
   0x36, 0x37, 0x38, 0x39, 0x30,
 ];
 
+export type AgentBubbleHeadwearTier = 'none' | 'crown' | 'hat' | 'tall';
+
 export interface AgentBubbleAnchorInput {
   stageHeight: number;
   peekEdge: 'none' | 'left' | 'right';
@@ -80,47 +91,64 @@ export interface AgentBubbleAnchorInput {
   keyboardLayout: string;
   headphonesOn: boolean;
   catBreed: string;
+  /** Top-of-head accessory clearance tier (Golden Crown, Plaza hats, fishing straw hat, tall wizard/chef/halo hats). */
+  headwear?: AgentBubbleHeadwearTier;
 }
 
 export interface AgentBubbleAnchorResult {
-  /** Desired CSS `bottom` distance from the window bottom edge so the lowest bubble hugs right above the cat. */
+  /** Desired CSS `bottom` distance from the window bottom edge so the lowest bubble hugs right above the pet/hat. */
   desiredBottomPx: number;
-  /** Space already available inside the un-extended pet stage above the bottom-most bubble anchor. */
+  /** Space already available inside the un-extended pet stage above the bottom-most bubble anchor (can be negative for tall hats). */
   builtInHeadroomPx: number;
 }
 
 /**
  * Computes the vertical bottom-anchor for the upward-stacking agent bubble container.
- * - Normal seated mode: clears ears / gaming headset / Dafeiyu top contour closely without covering the pet.
- * - Edge-peek mode (`left` / `right`): drops right onto the peeking head's upper contour (`ry ≈ 0.30–0.34`)
- *   so status pills hug the peeking pet instead of floating far away at the top center.
+ * - Normal mode: clears ears / Naiwa's tall standing silhouette / headphones / Golden Crown / Plaza hats with comfortable breathing room.
+ * - Edge-peek mode (`left` / `right`): hugs just above the peeking head + any active headwear.
+ * - When tall headwear reaches near the top of `#pet-stage`, `builtInHeadroomPx` may go negative so the native window
+ *   transparently expands upward via `bubble_headroom` while keeping the pet anchored at the same screen bottom (#177).
  */
 export function computeAgentBubbleAnchor(input: AgentBubbleAnchorInput): AgentBubbleAnchorResult {
   const stageH = Math.max(1, input.stageHeight);
   const topMargin = 6;
-  const gapAbovePet = Math.max(4, Math.min(7, Math.round(stageH * 0.014)));
+  const gapAbovePet = Math.max(7, Math.min(12, Math.round(stageH * 0.024)));
   const isDafeiyu = input.catBreed === 'dafeiyu';
+  const isNaiwa = input.catBreed === 'naiwa';
   const layout = input.keyboardLayout;
+  const headwear: AgentBubbleHeadwearTier = input.headwear ?? 'none';
 
   let headTopFrac: number;
   if (input.peekEdge === 'left' || input.peekEdge === 'right') {
-    headTopFrac = isDafeiyu ? 0.285 : 0.275;
+    headTopFrac = isDafeiyu ? 0.285 : isNaiwa ? 0.235 : 0.268;
   } else if (isDafeiyu) {
     headTopFrac = layout === '108' ? 0.195 : layout === '98' ? 0.205 : 0.215;
+  } else if (isNaiwa) {
+    // Standing 3D Naiwa frog reaches noticeably higher than a seated cat
+    headTopFrac = layout === '108' ? 0.166 : layout === '98' ? 0.142 : 0.118;
   } else if (input.is3D) {
     if (layout === '108') headTopFrac = input.headphonesOn ? 0.070 : 0.085;
     else if (layout === '98' || layout === '87') headTopFrac = input.headphonesOn ? 0.030 : 0.046;
     else headTopFrac = input.headphonesOn ? 0.025 : 0.040;
   } else {
-    if (layout === '108') headTopFrac = input.headphonesOn ? 0.112 : 0.145;
-    else if (layout === '98') headTopFrac = input.headphonesOn ? 0.128 : 0.164;
-    else headTopFrac = input.headphonesOn ? 0.146 : 0.186;
+    if (layout === '108') headTopFrac = input.headphonesOn ? 0.105 : 0.135;
+    else if (layout === '98') headTopFrac = input.headphonesOn ? 0.120 : 0.152;
+    else headTopFrac = input.headphonesOn ? 0.136 : 0.172;
   }
 
-  const anchorTopPx = Math.max(topMargin, Math.round(stageH * headTopFrac) - gapAbovePet);
+  // Lift bubble cleanly above Golden Crown / Plaza hats / fishing straw hat so headwear is never obscured
+  if (headwear === 'crown') {
+    headTopFrac -= isNaiwa ? 0.078 : 0.074;
+  } else if (headwear === 'hat') {
+    headTopFrac -= isNaiwa ? 0.098 : 0.092;
+  } else if (headwear === 'tall') {
+    headTopFrac -= isNaiwa ? 0.145 : 0.140;
+  }
+
+  const rawAnchorTopPx = Math.round(stageH * headTopFrac) - gapAbovePet;
   return {
-    desiredBottomPx: Math.max(0, Math.round(stageH - anchorTopPx)),
-    builtInHeadroomPx: Math.max(0, anchorTopPx - topMargin),
+    desiredBottomPx: Math.max(0, Math.round(stageH - rawAnchorTopPx)),
+    builtInHeadroomPx: rawAnchorTopPx - topMargin,
   };
 }
 
@@ -147,6 +175,7 @@ interface SessionRow {
   label: string;
   detail: string;
   children: string;
+  meta: string;
   tone: AgentStatusKind | 'info';
 }
 
@@ -176,6 +205,11 @@ export class AgentCompanionController {
 
   private activeStatus: AgentStatusKind = 'idle';
   private privacyPaused = false;
+  private thinkingTarget: AgentCompanionTarget | null = null;
+  private thinkingDemoUntil = 0;
+  private thinkingDemoTimer: number | null = null;
+  private thinkingResumeTimer: number | null = null;
+  private virtualKeyTarget: AgentCompanionTarget | null = null;
   private autoTypingEnabled = false;
   private autoTyping = false;
   private realUserInputUntil = 0;
@@ -216,6 +250,7 @@ export class AgentCompanionController {
 
   /** Keep session rows live while the fishing or feeding activity owns the paws. */
   public syncExternalActivityState(): void {
+    if (this.getTarget() !== this.virtualKeyTarget) this.releaseAllVirtualKeys();
     if (this.isTypingBlocked?.()) this.cancelPointing();
     this.renderState();
   }
@@ -224,6 +259,7 @@ export class AgentCompanionController {
     this.privacyPaused = Boolean(active);
     if (this.privacyPaused) {
       this.stopAutoTyping();
+      this.syncThinking(false);
       this.hideBubble();
     } else {
       this.renderState();
@@ -241,6 +277,35 @@ export class AgentCompanionController {
   public notifyRealUserInput(): void {
     this.realUserInputUntil = performance.now() + 2400;
     this.releaseAllVirtualKeys();
+    if (this.thinkingTarget) this.syncThinking(false);
+    if (this.thinkingResumeTimer === null && this.hasThinkingDemand()) this.scheduleThinkingResume();
+  }
+
+  private hasThinkingDemand(): boolean {
+    const now = performance.now();
+    return this.thinkingDemoUntil > now || [...this.agents.values()].some(
+      state => state.status === 'thinking' && state.expiresAt > now,
+    );
+  }
+
+  private scheduleThinkingResume(): void {
+    const delay = this.realUserInputUntil - performance.now();
+    this.thinkingResumeTimer = window.setTimeout(() => {
+      this.thinkingResumeTimer = null;
+      if (performance.now() < this.realUserInputUntil) this.scheduleThinkingResume();
+      else this.syncThinking(this.hasThinkingDemand());
+    }, Math.max(0, delay));
+  }
+
+  private syncThinking(wanted: boolean): void {
+    const blocked = this.privacyPaused || this.isTypingBlocked?.() || this.autoTyping;
+    const paused = performance.now() < this.realUserInputUntil;
+    if (wanted && !blocked && paused && this.thinkingResumeTimer === null) this.scheduleThinkingResume();
+    const target = wanted && !blocked && !paused ? this.getTarget() : null;
+    if (target === this.thinkingTarget) return;
+    this.thinkingTarget?.setThinkingMode?.(false);
+    this.thinkingTarget = target;
+    target?.setThinkingMode?.(true);
   }
 
   public handleEvent(ev: AgentCompanionEvent): void {
@@ -330,6 +395,7 @@ export class AgentCompanionController {
     }
     if (this.privacyPaused) {
       this.stopAutoTyping();
+      this.syncThinking(false);
       this.hideBubble();
       return;
     }
@@ -339,6 +405,7 @@ export class AgentCompanionController {
     } else {
       this.stopAutoTyping();
     }
+    this.syncThinking(this.thinkingDemoUntil > now || running.some(state => state.status === 'thinking'));
     this.renderSessionRows(now, updated);
     if (!changed) return;
     const target = this.isTypingBlocked?.() ? null : this.getTarget();
@@ -353,7 +420,7 @@ export class AgentCompanionController {
       else target?.triggerCuriousDemo(is3d ? 2.2 : 2200);
     } else if (status === 'error') {
       target?.triggerCrossDemo();
-    } else if (status === 'waiting' || (status === 'thinking' && !this.autoTyping)) {
+    } else if (status === 'waiting' || (status === 'thinking' && !this.autoTyping && !target?.setThinkingMode)) {
       target?.triggerCuriousDemo(is3d ? 4.2 : 4200);
     }
     if ((celebrate || status === 'waiting' || status === 'error')
@@ -369,6 +436,20 @@ export class AgentCompanionController {
   ): void {
     if (!target) return;
     switch (action.toLowerCase()) {
+      case 'think':
+      case 'thinking':
+        if (!target.setThinkingMode) {
+          target.triggerCuriousDemo(is3d ? 3.5 : 3500);
+          return;
+        }
+        if (this.thinkingDemoTimer !== null) window.clearTimeout(this.thinkingDemoTimer);
+        this.thinkingDemoUntil = performance.now() + 3500;
+        this.thinkingDemoTimer = window.setTimeout(() => {
+          this.thinkingDemoTimer = null;
+          this.syncThinking(this.hasThinkingDemand());
+        }, 3500);
+        this.syncThinking(true);
+        return;
       case 'happy':
       case 'pet':
         if (target.triggerHappyDemo) {
@@ -410,7 +491,7 @@ export class AgentCompanionController {
         if (target.triggerTailPatDemo) {
           target.triggerTailPatDemo();
         } else {
-          target.onKeyDown(0x0d, false);
+          target.onKeyDown(0x0d, false, false, true);
           window.setTimeout(() => target.onKeyUp(0x0d), 140);
         }
         break;
@@ -495,7 +576,8 @@ export class AgentCompanionController {
       window.clearTimeout(id);
     }
     this.releaseTimers.clear();
-    const target = this.getTarget();
+    const target = this.virtualKeyTarget;
+    this.virtualKeyTarget = null;
     for (const vk of this.heldVirtualVks) {
       target?.onKeyUp(vk);
     }
@@ -520,14 +602,16 @@ export class AgentCompanionController {
       const endOfBurst = this.burstRemaining <= 1;
       const target = this.getTarget();
       if (target) {
+        if (target !== this.virtualKeyTarget) this.releaseAllVirtualKeys();
+        this.virtualKeyTarget = target;
         const vk = this.pickNextCodingVk(endOfBurst);
-        target.onKeyDown(vk, false);
+        target.onKeyDown(vk, false, false, true);
         this.heldVirtualVks.add(vk);
         const holdMs = 42 + Math.floor(Math.random() * 73);
         const rid = window.setTimeout(() => {
           this.releaseTimers.delete(rid);
           if (this.heldVirtualVks.delete(vk)) {
-            this.getTarget()?.onKeyUp(vk);
+            target.onKeyUp(vk);
           }
         }, holdMs);
         this.releaseTimers.add(rid);
@@ -591,7 +675,8 @@ export class AgentCompanionController {
         source: ev.source || 'AI',
         label: ordered.find(s => !s.isChild && s.event.sessionName)?.event.sessionName
           || ev.sessionName || (identity ? `会话 · ${identity.slice(-6)}` : '未命名会话'),
-        detail: `${selected.isChild ? '子任务：' : ''}${ev.text || defaults[selected.status]}`,
+        detail: `${selected.isChild ? '子任务：' : ''}${localizeAgentStatusText(ev.text || defaults[selected.status], t)}`,
+        meta: formatAgentUsageMeta(ev, t('agent.cache_hit')),
         children: counts.length ? `子任务 · ${counts.join(' · ')}` : '',
         tone: selected.status === 'idle' ? 'info' : selected.status,
       });
@@ -626,7 +711,7 @@ export class AgentCompanionController {
       const item = rows[index];
       const previous = this.presentedRows.get(item.key);
       const changed = !previous || previous.tone !== item.tone || previous.label !== item.label || previous.source !== item.source
-        || previous.detail !== item.detail || previous.children !== item.children;
+        || previous.detail !== item.detail || previous.children !== item.children || previous.meta !== item.meta;
       if (!gesturesBlocked && item.key !== presentKey && changed && item.key === updatedKey) {
         this.pendingPointKeys.add(item.key);
       }
@@ -645,7 +730,8 @@ export class AgentCompanionController {
     if (this.notice) {
       rows.push({ key: 'notice', source: this.notice.event.source || 'AI',
         label: this.notice.event.sessionName || '通知',
-        detail: this.notice.event.text!, children: '', tone: 'info' });
+        detail: localizeAgentStatusText(this.notice.event.text!, t),
+        meta: formatAgentUsageMeta(this.notice.event, t('agent.cache_hit')), children: '', tone: 'info' });
     }
     // FLIP from the current visual position, including any in-flight reorder animation.
     const previousRects = new Map<HTMLDivElement, DOMRect>();
@@ -683,7 +769,9 @@ export class AgentCompanionController {
         main.append(icon, name, separator, detail);
         const children = document.createElement('div');
         children.className = 'agent-session-children';
-        row.append(main, children);
+        const meta = document.createElement('div');
+        meta.className = 'agent-bubble-meta hidden';
+        row.append(main, children, meta);
         this.sessionRows.set(item.key, row);
       }
       const main = row.firstElementChild!;
@@ -697,7 +785,12 @@ export class AgentCompanionController {
       icon.setAttribute('aria-label', item.source);
       if (main.children[1].textContent !== item.label) main.children[1].textContent = item.label;
       if (main.children[3].textContent !== item.detail) main.children[3].textContent = item.detail;
-      if (row.lastElementChild!.textContent !== item.children) row.lastElementChild!.textContent = item.children;
+      const children = row.children[1];
+      if (children.textContent !== item.children) children.textContent = item.children;
+      const meta = row.lastElementChild!;
+      meta.textContent = item.meta;
+      meta.classList.toggle('hidden', !item.meta);
+      row.dataset.hasMeta = item.meta ? '1' : '0';
       row.title = [item.source, `${item.label}：${item.detail}`, item.children].filter(Boolean).join('\n');
       if (el.children[index] !== row) el.insertBefore(row, el.children[index] || null);
       // Explicit creation-only animation cannot restart when a highlight ends or a row moves.
@@ -874,6 +967,9 @@ export class AgentCompanionController {
   }
 
   public dispose(): void {
+    if (this.thinkingDemoTimer !== null) window.clearTimeout(this.thinkingDemoTimer);
+    if (this.thinkingResumeTimer !== null) window.clearTimeout(this.thinkingResumeTimer);
+    this.syncThinking(false);
     this.clearTtlTimer();
     this.stopAutoTyping();
     this.hideBubble();

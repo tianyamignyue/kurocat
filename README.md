@@ -4,6 +4,10 @@ BetaCat 是一只透明置顶的桌面猫。你敲键盘、移动鼠标时，它
 
 [English](docs/i18n/README.en.md) · [繁體中文](docs/i18n/README.zh-TW.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Português](docs/i18n/README.pt-BR.md) · [Русский](docs/i18n/README.ru.md) · [Deutsch](docs/i18n/README.de.md)
 
+## V5.2.4_r01
+
+本次合并引入了钢琴演奏、节奏模式、水族箱、技能广场、皮肤广场和阿拉伯语界面。上游功能说明与贡献者名单见 [KuroCat](https://github.com/qianyiai/KuroCat/blob/9c36c2280d9a8015676aabfae67f3facd1123a65/README.md)。
+
 ## V5.1.9_r01 版新增与改进
 
 ![BetaCat V5.1.9_r01 功能演示](docs/betacat-v5.1.9-r01-demo.gif)
@@ -33,6 +37,6 @@ npm run tauri:dev
 
 ## 版本与来源
 
-**V5.1.9_r01** 中，`5.1.9` 表示上游基线，`r01` 表示 BetaCat 在该基线上的第一个修订版。下一次基于同一版本发版时使用 `V5.1.9_r02`。运行 `npm run tauri:build` 可生成当前平台的桌面安装包。[项目发布页](https://github.com/tianyamignyue/kurocat/releases)
+**V5.2.4_r01** 中，`5.2.4` 表示上游基线，`r01` 表示 BetaCat 在该基线上的第一个修订版。下一次基于同一版本发版时使用 `V5.2.4_r02`。运行 `npm run tauri:build` 可生成当前平台的桌面安装包。[项目发布页](https://github.com/tianyamignyue/kurocat/releases)
 
 BetaCat 源自 [KuroCat](https://github.com/qianyiai/KuroCat)，沿用 [MIT 许可证](LICENSE)。
