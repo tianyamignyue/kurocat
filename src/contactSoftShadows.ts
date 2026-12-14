@@ -94,7 +94,7 @@ export function contactSoftShadows(fragment: string): string {
 // Shadow geometry controls opacity. The light reaching the desktop supplies the tint.
 export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color>,
   shadowWeights: THREE.IUniform<THREE.Vector2>): THREE.ShadowMaterial {
-  const material = new THREE.ShadowMaterial({ depthWrite: false });
+  const material = new THREE.ShadowMaterial({ depthWrite: false, opacity: 0.5, toneMapped: false });
   material.onBeforeCompile = shader => {
     shader.uniforms.desktopSkyLight = skyLight;
     shader.uniforms.desktopShadowWeights = shadowWeights;
@@ -147,9 +147,10 @@ export function createDesktopShadowMaterial(skyLight: THREE.IUniform<THREE.Color
         }
         #pragma unroll_loop_end
         vec3 remaining = max(incident - blocked, vec3(0.0));
-        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-        vec3 tint = 0.5 * remaining / (1.0 + dot(remaining, luma));
-        gl_FragColor = vec4(tint, alpha);
+        // Keep the desktop shadow near black. Only the hue follows the remaining light.
+        float peak = max(remaining.r, max(remaining.g, remaining.b));
+        vec3 tint = vec3(0.003) + 0.008 * remaining / max(peak, 0.01);
+        gl_FragColor = vec4(tint, opacity * alpha);
       `);
   };
   return material;
