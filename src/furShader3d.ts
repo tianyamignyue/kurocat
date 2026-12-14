@@ -674,7 +674,12 @@ export class FurShaderSystem {
   private shadowsEnabled = true;
   private readonly skyVariants = new Map<boolean, { map: THREE.DataTexture; diffuse: THREE.Color }>();
 
+  public get isNight(): boolean {
+    return this.sunLight.position.y <= 0;
+  }
+
   public setBulbEnabled(enabled: boolean): void {
+    enabled = enabled && this.physicalEnabled && this.isNight;
     if (this.bulbEnabled === enabled) return;
     this.bulbEnabled = enabled;
     this.updateBulb();
@@ -682,7 +687,7 @@ export class FurShaderSystem {
   }
 
   private updateBulb(): void {
-    this.bulb.intensity = this.bulbEnabled ? 38 * this.bulbReferenceGain * this.appliedGain : 0;
+    this.bulb.intensity = this.bulbEnabled ? 108 * this.bulbReferenceGain * this.appliedGain : 0;
     this.bulb.shadow.autoUpdate = this.bulbEnabled && this.shadowsEnabled;
     this.bulb.shadow.radius = this.bulb.shadow.autoUpdate ? 2.5 : 0;
   }
@@ -756,6 +761,7 @@ export class FurShaderSystem {
     if (enabled) {
       scene.add(this.celestialRig);
     } else {
+      this.setBulbEnabled(false);
       this.celestialRig.removeFromParent();
     }
     const replacements = new Map<THREE.Material, THREE.Material>();
@@ -1611,6 +1617,7 @@ export class FurShaderSystem {
   public setDaylight(instant: Date, sources = ALL_LIGHT_SOURCES, sky?: PreviewSky): void {
     const observer = sky ? new Observer(sky.latitude, sky.longitude, 0) : BEIJING;
     const sunAltitude = setCelestialDirection(this.sunLight, Body.Sun, instant, observer);
+    if (!this.isNight && this.bulbEnabled) this.setBulbEnabled(false);
     const moonAltitude = setCelestialDirection(this.moonLight, Body.Moon, instant, observer);
     const sun = 127000 * atmosphericTransmission(sunAltitude);
     // Apparent V magnitude includes the lunar phase law and Earth-Moon distance.

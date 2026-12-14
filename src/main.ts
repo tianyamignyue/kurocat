@@ -1,6 +1,6 @@
 import { version as packageVersion } from '../package.json';
 import './pet.css';
-import './bulb.css';
+import { bulbButton, setBulbAvailable } from './bulb';
 import type { PadPoint } from './trackpad';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
@@ -974,7 +974,6 @@ function handleFishingMenuCommand(cmd: FishingMenuCommand): void {
 
 // Lazy-loaded Three.js 3D engine (NEVER imported when user stays in 2D mode -> +0 MB overhead!)
 let engine3d: KuroCatEngine3D | null = null;
-const bulbButton = document.querySelector<HTMLButtonElement>('#pet-bulb')!;
 const bulbBoundsObserver = new ResizeObserver(() => {
   const stage = petStageEl?.getBoundingClientRect();
   const rect = bulbButton.getBoundingClientRect();
@@ -987,9 +986,10 @@ const bulbBoundsObserver = new ResizeObserver(() => {
 bulbBoundsObserver.observe(bulbButton);
 if (petStageEl) bulbBoundsObserver.observe(petStageEl);
 bulbButton.addEventListener('click', () => {
+  if (!engine3d || bulbButton.disabled || !active3d) return;
   const enabled = bulbButton.getAttribute('aria-pressed') !== 'true';
   bulbButton.setAttribute('aria-pressed', String(enabled));
-  engine3d?.setBulbEnabled(enabled);
+  engine3d.setBulbEnabled(enabled);
 });
 let loading3dPromise: Promise<void> | null = null;
 let dispose3dTimer: number | null = null;
@@ -1519,8 +1519,8 @@ function syncEngine3DState(): void {
 
   engine3d.showKeyBubbles = settings.showKeyBubbles;
   apply3DRenderMode(engine3d, settings.renderMode ?? '3d');
-  bulbButton.hidden = settings.renderMode !== 'fur';
-  engine3d.setBulbEnabled(bulbButton.getAttribute('aria-pressed') === 'true');
+  setBulbAvailable(engine3d.bulbAvailable);
+  engine3d.setBulbEnabled(!bulbButton.hidden && bulbButton.getAttribute('aria-pressed') === 'true');
   if (activeCat && !engine3d.isHandoverActive()) {
     engine3d.setCatSkin(activeCat);
   }
@@ -1682,6 +1682,8 @@ function ensureEngine2D(): Promise<KuroCatEngine | null> {
 function activateRenderEngine(): void {
   const want3d = wants3DNow();
   if (!want3d) {
+    setBulbAvailable(false);
+    if (active3d) engine3d?.setBulbEnabled(false);
     const handoffFrom3d = fishingSnapshot.active && fishingControllerKind === '3d';
     if (handoffFrom3d) {
       stopFishingDesktop();
@@ -1830,6 +1832,7 @@ function activateRenderEngine(): void {
           throw new Error('WebGL context lost immediately after creation');
         }
         engine3d = created;
+        engine3d.onBulbAvailabilityChange = setBulbAvailable;
         engine3d.setDisplaySleeping(displaySleeping);
         lastTreatFedCount3d = 0;
         engine3d.onDeepSleep = () => {

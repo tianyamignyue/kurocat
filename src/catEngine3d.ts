@@ -3185,7 +3185,14 @@ export class KuroCatEngine3D {
     }
   }
 
+  public onBulbAvailabilityChange?: (available: boolean) => void;
+
+  public get bulbAvailable(): boolean {
+    return this.renderer.shadowMap.enabled && this.furSystem.isNight;
+  }
+
   public setBulbEnabled(enabled: boolean): void {
+    if (enabled) this.syncDaylight();
     this.furSystem.setBulbEnabled(enabled);
     this.wakeRendering();
   }
@@ -3211,7 +3218,9 @@ export class KuroCatEngine3D {
       if (!this.previewSky && this.previewLightMinute !== null) {
         instant.setHours(Math.floor(this.previewLightMinute / 60), this.previewLightMinute % 60);
       }
+      const wasNight = this.furSystem.isNight;
       this.furSystem.setDaylight(instant, this.previewLightSources, this.previewSky);
+      if (wasNight !== this.furSystem.isNight) this.onBulbAvailabilityChange?.(this.bulbAvailable);
     }
     for (const eye of this.eyes) {
       eye.mat.uniforms.uPupilWidth.value = this.furSystem.sampleEyeLighting(eye.mesh);
@@ -3554,6 +3563,9 @@ export class KuroCatEngine3D {
       this.idleTimer = null;
       this.isIdlePacing = true;
       this.deepSleepFrozen = true;
+      if (this.onBulbAvailabilityChange && this.renderer.shadowMap.enabled) {
+        this.idleTimer = window.setTimeout(this.checkSleepingDaylight, 60_000);
+      }
       this.releaseCachedResources();
       this.onDeepSleep?.();
       return;
@@ -6056,10 +6068,22 @@ export class KuroCatEngine3D {
 
   // ---- Internal helpers ----
 
+  // A sleeping desktop pet needs a new frame only when the sun crosses the horizon.
+  private readonly checkSleepingDaylight = (): void => {
+    this.idleTimer = null;
+    if (!this.deepSleepFrozen || !this.running || this.displaySleeping || this.disposed) return;
+    const available = this.bulbAvailable;
+    this.syncDaylight();
+    if (available !== this.bulbAvailable) this.renderSnapshot();
+    this.idleTimer = window.setTimeout(this.checkSleepingDaylight, 60_000);
+  };
+
   private wakeRendering(): void {
     if (this.disposed || this.displaySleeping || !this.running) return;
     // Wake immediately from true 0-FPS deep-sleep hibernation on any keystroke, mouse move, or interaction
     if (this.deepSleepFrozen) {
+      if (this.idleTimer !== null) window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
       this.deepSleepFrozen = false;
       this.deepSleepSinceMs = 0;
       this.isIdlePacing = false;

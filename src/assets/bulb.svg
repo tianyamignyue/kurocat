@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false"
+  stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <radialGradient id="bulb-glass" cx="40%" cy="65%" r="68%">
+      <stop stop-color="#fffce3"/>
+      <stop offset=".6" stop-color="#ffe485"/>
+      <stop offset="1" stop-color="#ffae39"/>
+    </radialGradient>
+    <linearGradient id="bulb-cap">
+      <stop stop-color="#868895"/>
+      <stop offset=".45" stop-color="#f0eff6"/>
+      <stop offset="1" stop-color="#999ba7"/>
+    </linearGradient>
+  </defs>
+  <path class="bulb-rays" d="M10 15 7 12 M7 23H2 M9 31 5 33 M15 37 12 41 M24 40V46
+    M33 37 36 41 M39 31 43 33 M41 23H46 M38 15 41 12" stroke="#ffcc55" stroke-width="2.6"/>
+  <path d="M21 6V4a3 3 0 0 1 6 0v2" fill="#666775" stroke="#444552" stroke-width="1.5"/>
+  <path d="M18 11c0 4-6 5-6 13a12 12 0 0 0 24 0c0-8-6-9-6-13Z"
+    fill="url(#bulb-glass)" stroke="#a25a14" stroke-width="1.8"/>
+  <path d="m21 13-1 11 4-3 4 3-1-11" fill="none" stroke="#bf7625" stroke-width="1.8"/>
+  <path d="M16 24q0 4 4 6" fill="none" stroke="white" stroke-width="2.5"/>
+  <rect x="17.5" y="5" width="13" height="8" rx="2.5" fill="url(#bulb-cap)" stroke="#464552" stroke-width="1.8"/>
+  <path d="m18 10 12-2" stroke="#626371" stroke-width="1.5"/>
+</svg>

@@ -217,8 +217,9 @@ if (furComparison) {
       environment: lights?.environment !== false,
       selfShadow: lights?.selfShadow !== false,
     }, sky);
-    engine3d.setBulbEnabled(lights?.bulb === true);
     engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail, previewFiberLighting);
+    engine3d.setBulbEnabled(lights?.bulb === true);
+    parent.postMessage({ type: 'fur-bulb-availability', available: engine3d.bulbAvailable }, location.origin);
     if (!paused && (azimuth === 0 || azimuth === 35 || azimuth === -35) && azimuth !== previewAzimuth) {
       engine3d.addOrbitDelta(azimuth - previewAzimuth, 0);
       previewAzimuth = azimuth;

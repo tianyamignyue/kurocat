@@ -4,7 +4,6 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>猫咪毛皮对比</title>
-    <link rel="stylesheet" href="../src/bulb.css">
     <style>
       * { box-sizing: border-box; }
       body { margin: 0; background: #e9edf0; color: #222c34; font-family: Inter, "Microsoft YaHei", sans-serif; }
@@ -85,14 +84,16 @@
       </nav>
       <div class="viewport closeup"><iframe title="猫咪毛皮实时预览"
         src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=fur&amp;scale=0.92&amp;detail=compare"></iframe>
-        <button id="pet-bulb" class="bulb-toggle" type="button" aria-label="灯泡" title="灯泡" aria-pressed="false">💡</button>
+        <button id="pet-bulb" class="bulb-toggle" type="button" aria-label="灯泡" title="灯泡" aria-pressed="false" hidden disabled></button>
       </div>
     </main>
-    <script>
+    <script type="module">
+      import { bulbButton as bulb, setBulbAvailable } from '../src/bulb.ts';
+
       const frame = document.querySelector('iframe');
       const viewport = frame.parentElement;
-      const bulb = document.querySelector('#pet-bulb');
       bulb.addEventListener('click', () => {
+        if (bulb.disabled) return;
         bulb.setAttribute('aria-pressed', String(bulb.getAttribute('aria-pressed') !== 'true'));
         update();
       });
@@ -148,7 +149,7 @@
         fiberLight.disabled = detail === 'classic' || detail === 'base';
         fiberLight.querySelector('[value="outer"]').disabled = detail !== 'shells';
         if (detail === 'fins' && fiberLight.value === 'outer') fiberLight.value = 'fins';
-        bulb.hidden = detail === 'classic';
+        if (detail === 'classic') setBulbAvailable(false);
         document.querySelector('.light-sources').disabled = detail === 'classic';
         document.querySelector('#classic-light-note').hidden = detail !== 'classic';
         frame.contentWindow.postMessage({ type: 'fur-comparison',
@@ -168,6 +169,10 @@
       setInterval(() => { if (localTime.checked) update(); }, 15000);
       window.addEventListener('message', event => {
         if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+        if (event.data?.type === 'fur-bulb-availability') {
+          setBulbAvailable(event.data.available === true);
+          return;
+        }
         if (event.data?.type !== 'fur-comparison-ready') return;
         const selected = breed.value;
         breed.replaceChildren(...event.data.breeds.map(cat => new Option(cat.name, cat.id)));
