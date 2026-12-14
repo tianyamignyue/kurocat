@@ -3671,6 +3671,10 @@ export class KuroCatEngine3D {
     return this.renderer.shadowMap.enabled;
   }
 
+  public get sceneSkyLight(): THREE.IUniform<THREE.Color> {
+    return this.furSystem.desktopSkyLight;
+  }
+
   public setScenePartRendering(root: THREE.Object3D, enabled = this.physicalFurEnabled): void {
     this.furSystem.setPartRendering(root, enabled);
   }

@@ -927,6 +927,8 @@ class FishingWorld3D {
 
   private waterMat!: THREE.ShaderMaterial;
   private waterMesh!: THREE.Mesh;
+  private readonly studioLights = new THREE.Group();
+  private physicalLighting = false;
 
   private readonly boatPondProps = new THREE.Group();
   private readonly boatGroup = new THREE.Group();
@@ -977,20 +979,19 @@ class FishingWorld3D {
   private readonly vReelOffset = new THREE.Vector3();
   private readonly vEndPos = new THREE.Vector3();
 
-  private readonly scene: THREE.Scene;
-  private readonly headMount: THREE.Group;
-
-  constructor(scene: THREE.Scene, headMount: THREE.Group) {
-    this.scene = scene;
-    this.headMount = headMount;
-
-    // Warm studio lighting rig for Standard fishing props (KuroCat FurShader ignores Three lights)
+  constructor(
+    private readonly engine: KuroCatEngine3D,
+    private readonly scene: THREE.Scene,
+    private readonly headMount: THREE.Group,
+  ) {
+    // Classic 3D uses the original fishing lights.
     const hemi = new THREE.HemisphereLight('#e8f4ff', '#3a2d24', 1.18);
     const key = new THREE.DirectionalLight('#fff5e4', 1.45);
     key.position.set(3.2, 6.5, 4.8);
     const rim = new THREE.DirectionalLight('#7ce8ff', 0.55);
     rim.position.set(-3.5, 2.8, -2.5);
-    this.root.add(hemi, key, rim);
+    this.studioLights.add(hemi, key, rim);
+    this.root.add(this.studioLights);
 
     this.buildPond();
     this.buildBucket();
@@ -1014,6 +1015,17 @@ class FishingWorld3D {
     this.scene.add(this.root);
   }
 
+  public syncLighting(): void {
+    const enabled = this.engine.physicalFurEnabled;
+    if (this.physicalLighting === enabled) return;
+    this.physicalLighting = enabled;
+    this.studioLights.visible = !enabled;
+    this.waterMat.uniforms.uPhysicalLighting.value = enabled;
+    this.engine.setScenePartRendering(this.root, enabled);
+    this.engine.setScenePartRendering(this.hatGroup, enabled);
+    this.engine.setScenePartRendering(this.catchBundle.wearableCrown, enabled);
+  }
+
   private buildPond(): void {
     // Custom GLSL Realistic Sunlit Deep-Ocean Water Surface (pure GLSL ES 1.00 — WebGL 1.0 & 2.0 compatible)
     const waterGeo = new THREE.CircleGeometry(1.0, 64);
@@ -1021,7 +1033,11 @@ class FishingWorld3D {
     this.waterMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
+      lights: true,
       uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights),
+        uPhysicalLighting: { value: false },
+        uSkyLight: this.engine.sceneSkyLight,
         uTime: { value: 0 },
         uShallowCol: { value: new THREE.Color(0.11, 0.44, 0.72) },
         uMidCol: { value: new THREE.Color(0.02, 0.21, 0.47) },
@@ -1047,6 +1063,11 @@ class FishingWorld3D {
         }
       `,
       fragmentShader: `
+        #include <common>
+        #include <bsdfs>
+        #include <lights_pars_begin>
+        uniform bool uPhysicalLighting;
+        uniform vec3 uSkyLight;
         uniform float uTime;
         uniform vec3 uShallowCol;
         uniform vec3 uMidCol;
@@ -1075,6 +1096,12 @@ class FishingWorld3D {
           h += sin(dot(p, vec2(12.2, 9.6)) - t * 2.15 + 0.7) * 0.09;
           h += sin(dot(p, vec2(-15.5, -13.2)) + t * 2.55 + 3.1) * 0.05;
           return h;
+        }
+
+        vec3 waterIrradiance(vec3 normal, vec3 view, vec3 direction, vec3 color) {
+          float facing = max(dot(normal, direction), 0.0);
+          float spec = pow(max(dot(normal, normalize(direction + view)), 0.0), 48.0);
+          return color * (facing * 0.45 + spec * 0.85);
         }
 
         void main() {
@@ -1112,8 +1139,8 @@ class FishingWorld3D {
 
           float ndl = clamp(dot(N, L), 0.0, 1.0);
           float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8);
-          float specTight = pow(max(dot(N, H), 0.0), 64.0);
-          float specBroad = pow(max(dot(N, H), 0.0), 14.0);
+          float specTight = uPhysicalLighting ? 0.0 : pow(max(dot(N, H), 0.0), 64.0);
+          float specBroad = uPhysicalLighting ? 0.0 : pow(max(dot(N, H), 0.0), 14.0);
 
           // Deep midnight sapphire troughs -> rich royal ocean mid-water -> subtle azure wave crests
           float crest = smoothstep(-0.35, 0.55, h0);
@@ -1154,6 +1181,29 @@ class FishingWorld3D {
           float edgeFade = 1.0 - smoothstep(0.54, 0.99, rOpen);
           float alpha = clamp(mix(0.90, 0.78, depthTone) * edgeFade + rSum * 0.28 + specTight * 0.18 * edgeFade, 0.0, 0.95);
           gl_FragColor = vec4(col, alpha);
+          if (uPhysicalLighting) {
+            vec3 viewPosition = (viewMatrix * vec4(vWorldPos, 1.0)).xyz;
+            vec3 normal = normalize(mat3(viewMatrix) * N);
+            vec3 view = normalize(-viewPosition);
+            vec3 irradiance = uSkyLight;
+            #pragma unroll_loop_start
+            for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+              irradiance += waterIrradiance(normal, view, directionalLights[ i ].direction, directionalLights[ i ].color);
+            }
+            #pragma unroll_loop_end
+            #pragma unroll_loop_start
+            for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+              {
+                IncidentLight bulb;
+                getPointLightInfo(pointLights[ i ], viewPosition, bulb);
+                irradiance += waterIrradiance(normal, view, bulb.direction, bulb.color);
+              }
+            }
+            #pragma unroll_loop_end
+            gl_FragColor.rgb *= irradiance;
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
         }
       `,
     });
@@ -1182,6 +1232,8 @@ class FishingWorld3D {
       const body = new THREE.Mesh(shBodyGeo, shMat);
       body.scale.set(1.85, 0.26, 0.68);
       const tail = new THREE.Mesh(shTailGeo, shMat);
+      body.userData.ignorePartLighting = true;
+      tail.userData.ignorePartLighting = true;
       tail.rotation.z = -Math.PI / 2;
       tail.scale.set(0.4, 1, 1);
       tail.position.x = -0.19;
@@ -1616,6 +1668,7 @@ class FishingWorld3D {
       opacity: 0.44,
     });
     const mBody = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), mantaMat);
+    mBody.userData.ignorePartLighting = true;
     mBody.scale.set(1.5, 0.22, 1.0);
     manta.add(mBody);
     for (const side of [-1, 1]) {
@@ -1627,10 +1680,12 @@ class FishingWorld3D {
       const wingGeo = new THREE.ShapeGeometry(wingShape, 8);
       wingGeo.rotateX(-Math.PI / 2);
       const wing = new THREE.Mesh(wingGeo, mantaMat);
+      wing.userData.ignorePartLighting = true;
       manta.add(wing);
       this.deepMantaWings.push(wing);
     }
     const mTail = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.36, 5), mantaMat);
+    mTail.userData.ignorePartLighting = true;
     mTail.rotation.z = Math.PI / 2;
     mTail.position.x = -0.32;
     manta.add(mTail);
@@ -1771,6 +1826,7 @@ class FishingWorld3D {
 
     this.rodTipMat = new THREE.MeshBasicMaterial({ color: FISHING_ROD.tip });
     this.rodTipGlow = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), this.rodTipMat);
+    this.rodTipGlow.userData.ignorePartLighting = true;
     this.root.add(this.rodTipGlow);
 
     this.goldTipHalo = new THREE.Mesh(
@@ -1783,6 +1839,7 @@ class FishingWorld3D {
       }),
     );
     this.goldTipHalo.visible = false;
+    this.goldTipHalo.userData.ignorePartLighting = true;
     this.root.add(this.goldTipHalo);
 
     this.lineGeo = new THREE.BufferGeometry();
@@ -1877,6 +1934,7 @@ class FishingWorld3D {
       for (let i = 0; i < count; i++) {
         const mat = new THREE.MeshBasicMaterial({ color: '#d2f2ff', transparent: true, opacity: 0.92 });
         const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.ignorePartLighting = true;
         mesh.visible = false;
         this.root.add(mesh);
         target.push({
@@ -2329,6 +2387,9 @@ class FishingWorld3D {
 
   public dispose(): void {
     this.clearParticles();
+    this.engine.setScenePartRendering(this.root, false);
+    this.engine.setScenePartRendering(this.hatGroup, false);
+    this.engine.setScenePartRendering(this.catchBundle.wearableCrown, false);
     if (this.sailIconImg) {
       this.sailIconImg.onload = null;
       this.sailIconImg.src = '';
@@ -2915,7 +2976,7 @@ export class DesktopFishingController {
       isMuted: () => this.callbacks.isSoundMuted(),
       getVolume: () => this.callbacks.getSoundVolume(),
     });
-    this.world3d = new FishingWorld3D(this.intern.scene, this.intern.headMount);
+    this.world3d = new FishingWorld3D(engine3d, this.intern.scene, this.intern.headMount);
     this.world3d.applySceneTheme(this.sceneId);
     this.world3d.setGoldRod(this.goldRodUnlocked && this.useGoldRod);
 
@@ -3040,6 +3101,7 @@ export class DesktopFishingController {
     this.labels.length = 0;
 
     // Show 3D fishing world & hide keyboard desk immediately
+    this.world3d.syncLighting();
     this.world3d.root.visible = true;
     this.world3d.fishGroup.visible = false;
     this.world3d.setRodAndLineVisible(!this.isPrivacyActive());
@@ -3462,6 +3524,7 @@ export class DesktopFishingController {
    */
   public stepFrame(dt: number): void {
     if (!this.active || this.disposed) return;
+    this.world3d.syncLighting();
 
     const safeDt = clamp(dt, 0.001, 0.05);
     const privacyActive = this.isPrivacyActive();
