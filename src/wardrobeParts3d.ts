@@ -1150,18 +1150,6 @@ export class CustomParts3DStage {
   private readonly engine: KuroCatEngine3D;
   private readonly placeholderTex: THREE.DataTexture;
 
-  // Original engine materials preserved for clean restoration
-  private readonly origBodyMat: THREE.Material | null = null;
-  private readonly origCheekTuftsMat: THREE.Material | null = null;
-  private readonly origNeckRuffMat: THREE.Material | null = null;
-  private readonly origEarMats: THREE.Material[] = [];
-  private readonly origArmLimbMats: THREE.Material[] = [];
-  private readonly origArmPawMats: THREE.Material[] = [];
-  private readonly origHindPawMats: THREE.Material[] = [];
-  private readonly origTailMat: THREE.Material | null = null;
-  private readonly origRightLidMat: THREE.Material | null = null;
-  private readonly origRightSquintMat: THREE.Material | null = null;
-
   // Lazily created custom ShaderMaterials (only allocated when custom parts are used)
   private bodyMat: THREE.ShaderMaterial | null = null;
   private cheekTuftsMat: THREE.ShaderMaterial | null = null;
@@ -1185,38 +1173,13 @@ export class CustomParts3DStage {
   constructor(engine: KuroCatEngine3D) {
     this.engine = engine;
     this.placeholderTex = createPlaceholderTexture();
-
-    const raw = engine as unknown as Engine3DPartsInternals;
-    if (raw.bodyMesh) this.origBodyMat = raw.bodyMesh.material as THREE.Material;
-    if (raw.cheekTuftsMesh) this.origCheekTuftsMat = raw.cheekTuftsMesh.material as THREE.Material;
-    if (raw.neckRuffMesh) this.origNeckRuffMat = raw.neckRuffMesh.material as THREE.Material;
-    if (raw.ears) {
-      for (const e of raw.ears) this.origEarMats.push(e.mesh.material as THREE.Material);
-    }
-    if (raw.arms) {
-      for (const a of raw.arms) {
-        this.origArmLimbMats.push(a.limb.fill.mesh.material as THREE.Material);
-        this.origArmPawMats.push(a.paw.material as THREE.Material);
-      }
-    }
-    if (raw.hindPaws) {
-      for (const hp of raw.hindPaws) this.origHindPawMats.push(hp.mesh.material as THREE.Material);
-    }
-    if (raw.tailLimb) {
-      this.origTailMat = raw.tailLimb.fill.mesh.material as THREE.Material;
-    }
-    const rightEye = raw.eyes?.find((e) => e.s === 1);
-    if (rightEye) {
-      this.origRightLidMat = rightEye.closedArc.material as THREE.Material;
-      this.origRightSquintMat = rightEye.squintSlit.material as THREE.Material;
-    }
   }
 
   /**
    * Synchronizes 3D heterochromia & RGB eye colors across EVERY eye expression state
    * (open iris, closed/blink/sleep arc, happy ^ ^ arc, petting squint slit, dizzy spiral)!
    */
-  public syncEyeColors(skin: CatSkinConfig): void {
+  private syncEyeColors(skin: CatSkinConfig): void {
     if (this.disposed) return;
     const raw = this.engine as unknown as Engine3DPartsInternals;
     const rightEye = raw.eyes?.find((e) => e.s === 1);
@@ -1229,19 +1192,10 @@ export class CustomParts3DStage {
       Boolean(leftHex && rightHex) &&
       leftHex.toLowerCase() !== rightHex.toLowerCase();
 
-    if (!isHetero) {
-      if (this.origRightLidMat) {
-        rightEye.closedArc.material = this.origRightLidMat;
-        rightEye.happyArc.material = this.origRightLidMat;
-      }
-      if (this.origRightSquintMat) {
-        rightEye.squintSlit.material = this.origRightSquintMat;
-      }
-      return;
-    }
+    if (!isHetero) return;
 
     if (!this.rightLidMat) {
-      const baseLid = (this.origRightLidMat as THREE.MeshBasicMaterial | null) || raw.lidArcMat;
+      const baseLid = raw.lidArcMat;
       this.rightLidMat = baseLid
         ? baseLid.clone()
         : new THREE.MeshBasicMaterial({
@@ -1253,7 +1207,7 @@ export class CustomParts3DStage {
           });
     }
     if (!this.rightSquintMat) {
-      const baseSq = (this.origRightSquintMat as THREE.MeshBasicMaterial | null) || raw.squintMat;
+      const baseSq = raw.squintMat;
       this.rightSquintMat = baseSq
         ? baseSq.clone()
         : new THREE.MeshBasicMaterial({
@@ -1267,9 +1221,9 @@ export class CustomParts3DStage {
 
     this.rightLidMat.color.set(rightHex);
     this.rightSquintMat.color.set(rightHex);
-    rightEye.closedArc.material = this.rightLidMat;
-    rightEye.happyArc.material = this.rightLidMat;
-    rightEye.squintSlit.material = this.rightSquintMat;
+    this.engine.wardrobeMaterials.set(rightEye.closedArc, this.rightLidMat);
+    this.engine.wardrobeMaterials.set(rightEye.happyArc, this.rightLidMat);
+    this.engine.wardrobeMaterials.set(rightEye.squintSlit, this.rightSquintMat);
   }
 
   /**
@@ -1278,6 +1232,8 @@ export class CustomParts3DStage {
    */
   public apply(parts: CustomCatParts2D | null | undefined, skin: CatSkinConfig): Promise<void> {
     if (this.disposed) return Promise.resolve();
+    const gen = ++this.loadGeneration;
+    this.engine.wardrobeMaterials.clear();
     this.lastSkin = skin;
     this.syncEyeColors(skin);
 
@@ -1295,14 +1251,12 @@ export class CustomParts3DStage {
     }
 
     if (!hasAnyCustomParts3D(safeParts)) {
-      this.restoreAllPartMaterials();
       (this.engine as unknown as Engine3DPartsInternals).wakeRendering?.();
       return Promise.resolve();
     }
 
     this.updateContourUniforms(skin);
 
-    const gen = ++this.loadGeneration;
     const loads: Promise<void>[] = [];
 
     for (const partId of CAT_PART_2D_ORDER) {
@@ -1556,9 +1510,7 @@ export class CustomParts3DStage {
         mat.uniforms.uBodyTex.value = bodyTex || this.placeholderTex;
         mat.uniforms.uHasHeadTex.value = headTex ? 1 : 0;
         mat.uniforms.uHasBodyTex.value = bodyTex ? 1 : 0;
-        raw.bodyMesh.material = mat;
-      } else if (this.origBodyMat) {
-        raw.bodyMesh.material = this.origBodyMat;
+        this.engine.wardrobeMaterials.set(raw.bodyMesh, mat);
       }
     }
     if (raw.cheekTuftsMesh) {
@@ -1566,9 +1518,7 @@ export class CustomParts3DStage {
         const mat = this.ensureCheekTuftsMat(shared);
         mat.uniforms.uHeadTex.value = headTex;
         mat.uniforms.uHasHeadTex.value = 1;
-        raw.cheekTuftsMesh.material = mat;
-      } else if (this.origCheekTuftsMat) {
-        raw.cheekTuftsMesh.material = this.origCheekTuftsMat;
+        this.engine.wardrobeMaterials.set(raw.cheekTuftsMesh, mat);
       }
     }
     if (raw.neckRuffMesh) {
@@ -1576,9 +1526,7 @@ export class CustomParts3DStage {
         const mat = this.ensureNeckRuffMat(shared);
         mat.uniforms.uBodyTex.value = bodyTex;
         mat.uniforms.uHasBodyTex.value = 1;
-        raw.neckRuffMesh.material = mat;
-      } else if (this.origNeckRuffMat) {
-        raw.neckRuffMesh.material = this.origNeckRuffMat;
+        this.engine.wardrobeMaterials.set(raw.neckRuffMesh, mat);
       }
     }
 
@@ -1587,17 +1535,12 @@ export class CustomParts3DStage {
       const earEntry = this.texCache.get('ears');
       if (earEntry && earEntry.textures.length >= 2) {
         const mats = this.ensureEarMats(shared);
-        raw.ears.forEach((e, idx) => {
+        raw.ears.forEach((e) => {
           const slot = e.s < 0 ? 0 : 1;
           const m = mats[slot];
           m.uniforms.uPartTex.value = earEntry.textures[slot];
           m.uniforms.uHasPartTex.value = 1;
-          e.mesh.material = m;
-          void idx;
-        });
-      } else {
-        raw.ears.forEach((e, idx) => {
-          if (this.origEarMats[idx]) e.mesh.material = this.origEarMats[idx];
+          this.engine.wardrobeMaterials.set(e.mesh, m);
         });
       }
     }
@@ -1607,28 +1550,20 @@ export class CustomParts3DStage {
       const leftTex = this.texCache.get('leftArm')?.textures[0] || null;
       const rightTex = this.texCache.get('rightArm')?.textures[0] || null;
       const armMats = leftTex || rightTex ? this.ensureArmMats(shared) : null;
-      raw.arms.forEach((arm, idx) => {
+      raw.arms.forEach((arm) => {
         const slot = arm.s < 0 ? 0 : 1;
         const tex = slot === 0 ? leftTex : rightTex;
         if (tex && armMats) {
           const limbMat = armMats.limbs[slot];
           limbMat.uniforms.uPartTex.value = tex;
           limbMat.uniforms.uHasPartTex.value = 1;
-          arm.limb.fill.mesh.material = limbMat;
-          for (const cap of arm.limb.caps) cap.material = limbMat;
+          this.engine.wardrobeMaterials.set(arm.limb.fill.mesh, limbMat);
+          for (const cap of arm.limb.caps) this.engine.wardrobeMaterials.set(cap, limbMat);
 
           const pawMat = armMats.paws[slot];
           pawMat.uniforms.uPartTex.value = tex;
           pawMat.uniforms.uHasPartTex.value = 1;
-          arm.paw.material = pawMat;
-        } else {
-          if (this.origArmLimbMats[idx]) {
-            arm.limb.fill.mesh.material = this.origArmLimbMats[idx];
-            for (const cap of arm.limb.caps) cap.material = this.origArmLimbMats[idx];
-          }
-          if (this.origArmPawMats[idx]) {
-            arm.paw.material = this.origArmPawMats[idx];
-          }
+          this.engine.wardrobeMaterials.set(arm.paw, pawMat);
         }
       });
     }
@@ -1643,11 +1578,7 @@ export class CustomParts3DStage {
           const m = mats[slot];
           m.uniforms.uPartTex.value = hindEntry.textures[slot];
           m.uniforms.uHasPartTex.value = 1;
-          hp.mesh.material = m;
-        });
-      } else {
-        raw.hindPaws.forEach((hp, idx) => {
-          if (this.origHindPawMats[idx]) hp.mesh.material = this.origHindPawMats[idx];
+          this.engine.wardrobeMaterials.set(hp.mesh, m);
         });
       }
     }
@@ -1659,45 +1590,12 @@ export class CustomParts3DStage {
         const mat = this.ensureTailMat(shared);
         mat.uniforms.uPartTex.value = tailTex;
         mat.uniforms.uHasPartTex.value = 1;
-        raw.tailLimb.fill.mesh.material = mat;
-        for (const cap of raw.tailLimb.caps) cap.material = mat;
-      } else if (this.origTailMat) {
-        raw.tailLimb.fill.mesh.material = this.origTailMat;
-        for (const cap of raw.tailLimb.caps) cap.material = this.origTailMat;
+        this.engine.wardrobeMaterials.set(raw.tailLimb.fill.mesh, mat);
+        for (const cap of raw.tailLimb.caps) this.engine.wardrobeMaterials.set(cap, mat);
       }
     }
 
     this.updateContourUniforms(skin);
-  }
-
-  private restoreAllPartMaterials(): void {
-    const raw = this.engine as unknown as Engine3DPartsInternals;
-    if (raw.bodyMesh && this.origBodyMat) raw.bodyMesh.material = this.origBodyMat;
-    if (raw.cheekTuftsMesh && this.origCheekTuftsMat) raw.cheekTuftsMesh.material = this.origCheekTuftsMat;
-    if (raw.neckRuffMesh && this.origNeckRuffMat) raw.neckRuffMesh.material = this.origNeckRuffMat;
-    if (raw.ears) {
-      raw.ears.forEach((e, idx) => {
-        if (this.origEarMats[idx]) e.mesh.material = this.origEarMats[idx];
-      });
-    }
-    if (raw.arms) {
-      raw.arms.forEach((arm, idx) => {
-        if (this.origArmLimbMats[idx]) {
-          arm.limb.fill.mesh.material = this.origArmLimbMats[idx];
-          for (const cap of arm.limb.caps) cap.material = this.origArmLimbMats[idx];
-        }
-        if (this.origArmPawMats[idx]) arm.paw.material = this.origArmPawMats[idx];
-      });
-    }
-    if (raw.hindPaws) {
-      raw.hindPaws.forEach((hp, idx) => {
-        if (this.origHindPawMats[idx]) hp.mesh.material = this.origHindPawMats[idx];
-      });
-    }
-    if (raw.tailLimb && this.origTailMat) {
-      raw.tailLimb.fill.mesh.material = this.origTailMat;
-      for (const cap of raw.tailLimb.caps) cap.material = this.origTailMat;
-    }
   }
 
   public getLastParts(): CustomCatParts2D {
@@ -1708,19 +1606,7 @@ export class CustomParts3DStage {
     if (this.disposed) return;
     this.disposed = true;
     this.loadGeneration += 1;
-    this.restoreAllPartMaterials();
-
-    const raw = this.engine as unknown as Engine3DPartsInternals;
-    const rightEye = raw.eyes?.find((e) => e.s === 1);
-    if (rightEye) {
-      if (this.origRightLidMat) {
-        rightEye.closedArc.material = this.origRightLidMat;
-        rightEye.happyArc.material = this.origRightLidMat;
-      }
-      if (this.origRightSquintMat) {
-        rightEye.squintSlit.material = this.origRightSquintMat;
-      }
-    }
+    this.engine.wardrobeMaterials.clear();
 
     for (const entry of this.texCache.values()) {
       for (const t of entry.textures) t.dispose();

@@ -1,6 +1,38 @@
 import * as THREE from 'three';
 import { contactSoftShadows } from './contactSoftShadows';
 
+/** Only remember meshes actually covered by wardrobe textures or custom eye colors. */
+export class WardrobeMaterials {
+  private readonly overrides = new Map<THREE.Mesh, { base: THREE.Mesh['material']; custom: THREE.Material }>();
+
+  set(mesh: THREE.Mesh, custom: THREE.Material): void {
+    const base = this.overrides.get(mesh)?.base ?? mesh.material;
+    this.overrides.set(mesh, { base, custom });
+    mesh.material = custom;
+  }
+
+  clear(): void {
+    for (const [mesh, { base, custom }] of this.overrides) {
+      if (mesh.material === custom) mesh.material = base;
+    }
+    this.overrides.clear();
+  }
+
+  /** Let the renderer swap the underlying coat even while a custom part is worn. */
+  withBaseMaterials(update: () => void): void {
+    if (!this.overrides.size) return update();
+    for (const [mesh, entry] of this.overrides) mesh.material = entry.base;
+    try {
+      update();
+    } finally {
+      for (const [mesh, entry] of this.overrides) {
+        entry.base = mesh.material;
+        mesh.material = entry.custom;
+      }
+    }
+  }
+}
+
 interface PartPaint {
   key: string;
   /** Optional per-instance atlas UVs and varyings, shared with the classic material. */

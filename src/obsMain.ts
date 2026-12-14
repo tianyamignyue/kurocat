@@ -750,7 +750,7 @@ catAudio.setTypingSoundEnabled(false);
 const params = new URLSearchParams(window.location.search);
 const furComparison = params.get('preview') === '1' && params.get('detail') === 'compare';
 let previewDetail: FurDetailMode | 'classic' = 'shells';
-let previewFiberLighting: FiberLighting = 'fins';
+let previewFiberLighting: FiberLighting = 'outer';
 let previewAzimuth = 0;
 let previewPaused = false;
 const previewActions = new Map<string, (cat: KuroCatEngine3D) => void>([

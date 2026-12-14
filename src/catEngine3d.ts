@@ -1,4 +1,4 @@
-import { withPartPaint } from './petPartMaterials';
+import { WardrobeMaterials, withPartPaint } from './petPartMaterials';
 import { PointingAction, type PawGesture, type PointingPriority, type PointTargetSource } from './pointingAction';
 import { PawForeground } from './pawForeground';
 import { PawIkCurve } from './pawIk3d';
@@ -5131,6 +5131,8 @@ export class KuroCatEngine3D {
     this.headMount.add(...features);
   }
 
+  public readonly wardrobeMaterials = new WardrobeMaterials();
+
   public get physicalFurEnabled(): boolean {
     return this.renderer.shadowMap.enabled;
   }
@@ -5168,15 +5170,16 @@ export class KuroCatEngine3D {
         for (const eye of this.eyes) eye.mat.uniforms.uPupilWidth.value = 1;
       }
     }
-    const changed = this.furSystem.setPhysical(this.scene, pbr);
-    if (changed) {
-      this.setPartRendering(pbr);
-      this.syncFloorShadowVisibility(this.currentSkin?.id !== 'naiwa' && this.peekAmt < 0.35);
-      this.syncDeskFloorShadows();
-      this.wakeRendering();
-    }
-    const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base', lighting);
-    if (detailChanged) this.wakeRendering();
+    this.wardrobeMaterials.withBaseMaterials(() => {
+      const changed = this.furSystem.setPhysical(this.scene, pbr);
+      if (changed) {
+        this.setPartRendering(pbr);
+        this.syncFloorShadowVisibility(this.currentSkin?.id !== 'naiwa' && this.peekAmt < 0.35);
+        this.syncDeskFloorShadows();
+      }
+      const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base', lighting);
+      if (changed || detailChanged) this.wakeRendering();
+    });
     if (this.renderStyle === style) return;
     if (this.film) this.cancelHandover();
     this.renderStyle = style;
