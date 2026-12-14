@@ -29,7 +29,11 @@ Add descriptive snake_case Rust tests using `#[test]` in `#[cfg(test)]` modules 
 
 ## Release versioning
 
-BetaCat release tags use `V<upstream version>_r<revision>`, starting with `V5.1.9_r01`. Use the numeric revision as SemVer build metadata in npm and Cargo (`5.1.9+01`). Keep Android's display version and the platform build numbers in sync when cutting a release.
+BetaCat release tags use `V<upstream version>_r<revision>`. The first part identifies the KuroCat baseline. The revision counts official BetaCat releases across all baselines, starting at `r01`. Increment it once per official release, even when the upstream version changes. Never reset it on an upstream merge.
+
+Before a release, check published BetaCat tags across all upstream versions and increment the highest numeric revision. Pad it to at least two digits. For example, `V5.1.9_r01` → `V5.2.4_r02` → `V5.2.4_r03` → `V5.3.0_r04`.
+
+Use the same digits as SemVer build metadata in npm and both Cargo packages (`5.2.4+02`), including their lockfiles. Keep Android's versionName, the README translations and the release tag in sync. Update Android's versionCode and macOS bundleVersion together (`5020402` for `V5.2.4_r02`) and keep both increasing.
 
 ## Commit & Pull Request Guidelines
 
