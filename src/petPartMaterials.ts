@@ -3,6 +3,8 @@ import { contactSoftShadows } from './contactSoftShadows';
 
 interface PartPaint {
   key: string;
+  /** Optional per-instance atlas UVs and varyings, shared with the classic material. */
+  vertex?: string;
   glsl: string;
   sample: string;
   masked?: boolean;
@@ -18,13 +20,13 @@ export function withPartPaint(material: THREE.ShaderMaterial, paint: PartPaint):
 function applyPaint(shader: Parameters<THREE.Material['onBeforeCompile']>[0],
   paint: PartPaint, source: THREE.ShaderMaterial): void {
   Object.assign(shader.uniforms, source.uniforms);
-  shader.vertexShader = 'varying vec2 partUv;\n' + shader.vertexShader.replace(
-    '#include <uv_vertex>', '#include <uv_vertex>\n partUv = uv;');
+  shader.vertexShader = (paint.vertex ?? '') + '\nvarying vec2 partUv;\n' + shader.vertexShader.replace(
+    '#include <uv_vertex>', `#include <uv_vertex>\n partUv = ${paint.vertex ? 'getPartUv()' : 'uv'};`);
   shader.fragmentShader = 'varying vec2 partUv;\n' + paint.glsl + '\n' + shader.fragmentShader.replace(
     '#include <map_fragment>', `#include <map_fragment>\n diffuseColor *= ${paint.sample};`);
 }
 
-type Source = THREE.MeshBasicMaterial | THREE.ShaderMaterial;
+type Source = THREE.MeshBasicMaterial | THREE.MeshStandardMaterial | THREE.ShaderMaterial;
 interface Variant {
   physical: THREE.MeshPhysicalMaterial;
   depth?: THREE.MeshDepthMaterial;
@@ -54,7 +56,11 @@ export class PetPartMaterials {
         return;
       }
       const source = mesh.material;
-      if (original || !(source instanceof THREE.MeshBasicMaterial || source instanceof THREE.ShaderMaterial)) return;
+      // Leave screen-space indicators, effect planes and the physical coat alone.
+      if (original || mesh.userData.ignorePartLighting || !source.depthTest
+        || source instanceof THREE.MeshPhysicalMaterial) return;
+      if (!(source instanceof THREE.MeshBasicMaterial || source instanceof THREE.MeshStandardMaterial
+        || source instanceof THREE.ShaderMaterial)) return;
       if (source instanceof THREE.ShaderMaterial && !source.uniforms.uBase && !source.uniforms.uMap
         && !paintByMaterial.has(source)) return;
       const variant = this.variants.get(source) ?? this.create(source);
@@ -71,21 +77,24 @@ export class PetPartMaterials {
   }
 
   private create(source: Source): Variant {
-    const basic = source instanceof THREE.MeshBasicMaterial ? source : undefined;
+    const standard = source instanceof THREE.MeshStandardMaterial ? source : undefined;
+    const surface = source instanceof THREE.ShaderMaterial ? undefined : source;
     const custom = source instanceof THREE.ShaderMaterial ? source : undefined;
     const uniforms = custom?.uniforms;
     const paint = paintByMaterial.get(source);
     const spec = uniforms?.uSpec?.value ?? 0.15;
     const physical = new THREE.MeshPhysicalMaterial({
-      roughness: source.userData.roughness ?? (paint?.masked ? 0.22 : THREE.MathUtils.clamp(0.92 - spec, 0.18, 0.9)),
-      metalness: source.userData.metalness ?? 0,
+      roughness: standard?.roughness ?? source.userData.roughness
+        ?? (paint?.masked ? 0.22 : THREE.MathUtils.clamp(0.92 - spec, 0.18, 0.9)),
+      metalness: standard?.metalness ?? source.userData.metalness ?? 0,
+      vertexColors: source.vertexColors,
       side: source.side, shadowSide: THREE.DoubleSide,
       transparent: source.transparent, opacity: source.opacity,
       depthTest: source.depthTest, depthWrite: source.depthWrite,
       polygonOffset: source.polygonOffset, polygonOffsetFactor: source.polygonOffsetFactor,
       polygonOffsetUnits: source.polygonOffsetUnits,
       alphaTest: source.transparent ? 0.008 : source.alphaTest,
-      map: basic?.map ?? (paint ? null : uniforms?.uMap?.value ?? null),
+      map: surface?.map ?? (paint ? null : uniforms?.uMap?.value ?? null),
     });
     if (paint?.key === 'eye') {
       physical.specularIntensity = 0;
@@ -93,9 +102,13 @@ export class PetPartMaterials {
       physical.clearcoatRoughness = 0.16;
     }
     // Skin changes and LED animations update the same linear color in both modes.
-    physical.color = basic?.color ?? uniforms?.uBase?.value ?? physical.color;
-    if (basic && source.userData.emissiveIntensity) {
-      physical.emissive = basic.color;
+    physical.color = surface?.color ?? uniforms?.uBase?.value ?? physical.color;
+    if (standard) {
+      physical.emissive = standard.emissive;
+      physical.emissiveIntensity = standard.emissiveIntensity;
+      physical.emissiveMap = standard.emissiveMap;
+    } else if (surface && source.userData.emissiveIntensity) {
+      physical.emissive = surface.color;
       physical.emissiveIntensity = source.userData.emissiveIntensity;
     } else if (uniforms?.uGlow) {
       physical.emissive = uniforms.uGlow.value;
@@ -103,6 +116,12 @@ export class PetPartMaterials {
     }
     physical.onBeforeRender = () => {
       physical.opacity = source.opacity;
+      if (standard) {
+        // The fishing rod changes finish without replacing its source material.
+        physical.roughness = standard.roughness;
+        physical.metalness = standard.metalness;
+        physical.emissiveIntensity = standard.emissiveIntensity;
+      }
       if (uniforms?.uGlowAmt) physical.emissiveIntensity = uniforms.uGlowAmt.value;
       if (!paint && uniforms?.uMap) physical.map = uniforms.uMap.value;
     };
@@ -120,7 +139,7 @@ export class PetPartMaterials {
       }
     };
     let depth: THREE.MeshDepthMaterial | undefined;
-    if (paint?.masked || (source.transparent && basic?.map)) {
+    if (paint?.masked || (source.transparent && surface?.map)) {
       depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
       depth.customProgramCacheKey = () => paint?.key ?? 'pet-decal';
       depth.onBeforeCompile = shader => {

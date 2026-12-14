@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withPartPaint } from './petPartMaterials';
 import { macbookFinishes } from './macbookFinish';
 import { paintMacBookLegend } from './macbookLegend';
 import {
@@ -741,18 +742,31 @@ function makeGamepadShoulderPillTexture(
 }
 
 function createInstancedKeyTopMaterial(atlasTex: THREE.CanvasTexture): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  const vertex = `
+    attribute vec4 aUvRect;
+    attribute vec3 aTint;
+    varying vec3 vTint;
+    vec2 getPartUv() {
+      vTint = aTint;
+      return aUvRect.xy + uv * aUvRect.zw;
+    }
+  `;
+  const glsl = `
+    uniform sampler2D uAtlas;
+    varying vec3 vTint;
+    vec4 keyColor(vec2 coords) {
+      return vec4(texture2D(uAtlas, coords).rgb * vTint, 1.0);
+    }
+  `;
+  return withPartPaint(new THREE.ShaderMaterial({
     uniforms: {
       uAtlas: { value: atlasTex },
     },
     vertexShader: `
-      attribute vec4 aUvRect;
-      attribute vec3 aTint;
+      ${vertex}
       varying vec2 vAtlasUv;
-      varying vec3 vTint;
       void main() {
-        vAtlasUv = aUvRect.xy + uv * aUvRect.zw;
-        vTint = aTint;
+        vAtlasUv = getPartUv();
         vec4 mvPosition = vec4(position, 1.0);
         #ifdef USE_INSTANCING
           mvPosition = instanceMatrix * mvPosition;
@@ -762,16 +776,14 @@ function createInstancedKeyTopMaterial(atlasTex: THREE.CanvasTexture): THREE.Sha
       }
     `,
     fragmentShader: `
-      uniform sampler2D uAtlas;
+      ${glsl}
       varying vec2 vAtlasUv;
-      varying vec3 vTint;
       void main() {
-        vec4 texel = texture2D(uAtlas, vAtlasUv);
-        gl_FragColor = vec4(texel.rgb * vTint, 1.0);
+        gl_FragColor = keyColor(vAtlasUv);
         #include <colorspace_fragment>
       }
     `,
-  });
+  }), { key: 'keycap', vertex, glsl, sample: 'keyColor(partUv)' });
 }
 
 /**
@@ -1012,6 +1024,7 @@ export class KeyboardAndMouse3D {
       new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, opacity: 0.78 }),
     );
     mouseShadow.rotation.x = -Math.PI / 2;
+    mouseShadow.userData.ignorePartLighting = true;
     mouseShadow.position.set(0, 0.002, 0.012);
 
     const baseSkirt = new THREE.Mesh(
@@ -1022,6 +1035,7 @@ export class KeyboardAndMouse3D {
     baseSkirt.position.y = 0.008;
 
     this.mouseBodyMat = new THREE.MeshBasicMaterial({ vertexColors: true, color: '#ffffff' });
+    this.mouseBodyMat.userData.roughness = 0.55;
     const dome = new THREE.Mesh(domeGeo, this.mouseBodyMat);
     dome.scale.set(MW, MH, ML);
     dome.position.y = 0.012;
@@ -1125,6 +1139,9 @@ export class KeyboardAndMouse3D {
     lblL.position.set(MW * 0.42, onTop(MW * 0.42, ML * 0.48) + 0.009, ML * 0.48);
     lblL.renderOrder = 8;
     const lblR = new THREE.Mesh(lblGeo, this.mouseLabelRMat);
+    // The click overlays and printed letters sit directly on the shell.
+    for (const decal of [leftBtn, rightBtn, lblL, lblR]) decal.userData.castPartShadow = false;
+    this.leftBtnMat.userData.emissiveIntensity = this.rightBtnMat.userData.emissiveIntensity = 0.22;
     lblR.position.set(-MW * 0.42, onTop(-MW * 0.42, ML * 0.48) + 0.009, ML * 0.48);
     lblR.renderOrder = 8;
 
@@ -1182,9 +1199,12 @@ export class KeyboardAndMouse3D {
     this.clickMarker.rotation.x = -Math.PI / 2;
     this.clickMarker.visible = false;
     this.clickMarker.renderOrder = 150;
+    const glassMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    glassMat.userData.roughness = 0.38;
+    this.padDots.userData.ignorePartLighting = true;
     this.padGroup.add(
       new THREE.Mesh(padBase, new THREE.MeshBasicMaterial({ color: '#aeb5bb' })),
-      new THREE.Mesh(padGlass, new THREE.MeshBasicMaterial({ vertexColors: true })),
+      new THREE.Mesh(padGlass, glassMat),
       this.padDots,
       this.clickMarker,
     );
@@ -1208,6 +1228,7 @@ export class KeyboardAndMouse3D {
       new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, opacity: 0.72 }),
     );
     tabletShadow.rotation.x = -Math.PI / 2;
+    tabletShadow.userData.ignorePartLighting = true;
     tabletShadow.position.set(0, 0.002, 0.015);
 
     const tBaseGeo = makeRoundedSlabGeo(TW, TD, TH * 0.82, 0.036, 0);
@@ -1236,6 +1257,7 @@ export class KeyboardAndMouse3D {
 
     // Status LED pill at top-left above express keys
     this.tabletLedMat = new THREE.MeshBasicMaterial({ color: '#4a5264' });
+    this.tabletLedMat.userData.emissiveIntensity = 0.22;
     const tabletLed = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.006, 0.012), this.tabletLedMat);
     tabletLed.position.set(-0.214, TH + 0.004, -0.174);
 
@@ -1261,6 +1283,7 @@ export class KeyboardAndMouse3D {
     );
     padOverlayMesh.position.set(this.tabletPadCenterX, TH + 0.0055, 0);
     padOverlayMesh.renderOrder = 6;
+    padOverlayMesh.userData.castPartShadow = false;
 
     // 3D Stylus Pen anchored at the exact nib tip (0, 0, 0) so tilting keeps tip pinned to strokes!
     const nibTip = new THREE.Mesh(
@@ -1274,6 +1297,7 @@ export class KeyboardAndMouse3D {
     );
     nibCone.position.y = 0.052;
     this.stylusRingMat = new THREE.MeshBasicMaterial({ color: '#d4f044' });
+    this.stylusRingMat.userData.emissiveIntensity = 0.22;
     const collarRing = new THREE.Mesh(
       new THREE.CylinderGeometry(0.0205, 0.0195, 0.018, 14),
       this.stylusRingMat,
@@ -1315,6 +1339,7 @@ export class KeyboardAndMouse3D {
       new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, opacity: 0.72 }),
     );
     gpShadow.rotation.x = -Math.PI / 2;
+    gpShadow.userData.ignorePartLighting = true;
     gpShadow.position.set(0, 0.002, 0.04);
     this.gamepadGroup.add(gpShadow);
 
@@ -1421,6 +1446,7 @@ export class KeyboardAndMouse3D {
     this.gamepadRig.add(gpShellMesh);
 
     // Center glowing KuroCat Home LED + BACK / START mini pills
+    this.gpHomeLedMat.userData.emissiveIntensity = 0.22;
     const homeLed = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 0.012, 18), this.gpHomeLedMat);
     homeLed.position.set(0, GP_TOP + 0.009, -0.095);
     this.gamepadRig.add(homeLed);
@@ -1640,6 +1666,12 @@ export class KeyboardAndMouse3D {
     this.mouseGroup.visible = !this.gamepadActive && !this.tabletActive;
     this.tabletGroup.visible = !this.gamepadActive && this.tabletActive;
     this.gamepadGroup.visible = this.gamepadActive;
+  }
+
+  public setFloorShadowsVisible(visible: boolean): void {
+    this.deskGroup.traverse(obj => {
+      if (obj instanceof THREE.Mesh && obj.material.map === this.shadowTex) obj.visible = visible;
+    });
   }
 
   public setGamepadActive(active: boolean): void {
@@ -2026,6 +2058,7 @@ export class KeyboardAndMouse3D {
     const kbShadowGeo = new THREE.PlaneGeometry(W * 1.18, D * 1.38);
     const kbShadow = new THREE.Mesh(kbShadowGeo, this.kbShadowMat);
     kbShadow.rotation.x = -Math.PI / 2;
+    kbShadow.userData.ignorePartLighting = true;
     kbShadow.position.set(0, 0.002, 0.025);
     this.boardDisposables.push(kbShadowGeo);
 

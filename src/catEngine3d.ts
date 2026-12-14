@@ -3667,9 +3667,17 @@ export class KuroCatEngine3D {
     this.headMount.add(...features);
   }
 
+  public get physicalFurEnabled(): boolean {
+    return this.renderer.shadowMap.enabled;
+  }
+
+  public setScenePartRendering(root: THREE.Object3D, enabled = this.physicalFurEnabled): void {
+    this.furSystem.setPartRendering(root, enabled);
+  }
+
   private setPartRendering(enabled: boolean): void {
-    for (const root of [this.headMount, this.collarGroup, this.nameTag3d.collarTagRoot, this.treatGroup]) {
-      this.furSystem.setPartRendering(root, enabled);
+    for (const root of [this.headMount, this.collarGroup, this.nameTag3d.collarTagRoot, this.treatGroup, this.desk.deskGroup]) {
+      this.setScenePartRendering(root, enabled);
     }
   }
 
@@ -3691,6 +3699,7 @@ export class KuroCatEngine3D {
     const changed = this.furSystem.setPhysical(this.scene, pbr);
     if (changed) {
       this.setPartRendering(pbr);
+      this.syncDeskFloorShadows();
       this.wakeRendering();
     }
     const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base', lighting);
@@ -4216,6 +4225,7 @@ export class KuroCatEngine3D {
 
   public setKeyboardConfig(layout: KeyboardLayoutId, orient: KeyboardOrientation, white = false): void {
     this.desk.rebuildBoard(layout, orient, white);
+    if (this.physicalFurEnabled) this.setScenePartRendering(this.desk.boardGroup);
     this.syncDeskFloorShadows();
     this.paws.L.keyId = null;
     this.paws.R.keyId = null;
@@ -4260,22 +4270,7 @@ export class KuroCatEngine3D {
   }
 
   private syncDeskFloorShadows(): void {
-    const showFloorShadows = this.chromaKeyBg === null;
-    this.desk.deskGroup.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      if (!(obj.geometry instanceof THREE.PlaneGeometry)) return;
-      if (obj.renderOrder !== 0) return;
-      if (Math.abs(obj.rotation.x + Math.PI / 2) > 0.01 || obj.position.y > 0.01) return;
-      const mat = obj.material;
-      if (
-        mat instanceof THREE.MeshBasicMaterial &&
-        mat.transparent &&
-        !mat.depthWrite &&
-        Boolean(mat.map)
-      ) {
-        obj.visible = showFloorShadows;
-      }
-    });
+    this.desk.setFloorShadowsVisible(this.chromaKeyBg === null && !this.physicalFurEnabled);
   }
 
   public setTailKeyConfig(mode: TailKeyMode, keyIds: readonly string[]): void {
