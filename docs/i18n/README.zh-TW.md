@@ -12,6 +12,8 @@ BetaCat 是會跟著鍵盤與滑鼠動作的透明桌寵，也能顯示各個 AI
 | :---: | :---: |
 | [![日夜光影與夜間補光](../betacat-daylight.gif)](../betacat-daylight.gif) | [![經典 3D 與絨毛對照](../betacat-fur.gif)](../betacat-fur.gif) |
 
+切換花色或移除自訂貼圖後，會保留目前渲染模式的光照。預覽與桌寵預設都會顯示輪廓毛和外層絨毛的高光。
+
 Codex 狀態列新增專案名稱和目前操作，並依用戶端回傳的資料顯示結果、耗時或結束代碼。下圖使用範例工作階段。
 
 | Codex 操作與結果 · V5.2.4_r01 | 多個 AI 工作階段 · V5.1.9_r01 |
@@ -37,6 +39,8 @@ Codex 狀態列新增專案名稱和目前操作，並依用戶端回傳的資�
 安裝 Node.js、Rust 及 Tauri 2 平台相依套件，依序執行 `npm ci`、`npm run tauri:dev`。右鍵點選貓咪開啟設定。MCP 位址為 `http://127.0.0.1:27420/mcp`。
 
 執行 `npm run dev` 並開啟[毛皮預覽頁](http://localhost:1420/preview/fur.html)，即可比較毛層、切換地點和時間，或重播動作。
+
+要重現夜景，請選擇黑白貓、北京、2026 年 9 月 14 日 20:00，保持自動曝光，再點選燈泡比較開燈前後的變化。
 
 [毛皮預覽](../betacat-preview.gif) · [V5.1.9_r01](../betacat-v5.1.9-r01-demo.gif)
 

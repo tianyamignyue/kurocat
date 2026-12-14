@@ -12,6 +12,8 @@ Wähle auf dem Desktop oder in OBS **Fell**. Der Sonnen- und Mondstand richtet s
 | :---: | :---: |
 | [![Tageslicht und Nachtbeleuchtung](../betacat-daylight.gif)](../betacat-daylight.gif) | [![Klassisches 3D und Fell](../betacat-fur.gif)](../betacat-fur.gif) |
 
+Beim Wechsel der Fellzeichnung oder Entfernen einer eigenen Textur bleibt die Beleuchtung des aktiven Modus erhalten. Die Vorschau zeigt dieselben Glanzlichter an der Silhouette und im Deckhaar wie die Desktop-Katze.
+
 Die Codex-Leiste zeigt jetzt das Projekt und die aktuelle Aktion an. Je nach Rückmeldung des Clients erscheinen auch Ergebnis, Dauer oder Exitcode. Die Aufnahmen zeigen Beispielsitzungen.
 
 | Codex-Aktionen und Ergebnisse · V5.2.4_r01 | Parallele KI-Sitzungen · V5.1.9_r01 |
@@ -37,6 +39,8 @@ Diese Version enthält Klavier- und Rhythmusmodi, ein Aquarium, Community-Skills
 Node.js, Rust und die Build-Voraussetzungen von Tauri 2 installieren. Anschließend `npm ci` und `npm run tauri:dev` ausführen. Ein Rechtsklick auf die Katze öffnet die Einstellungen. Der MCP-Endpunkt lautet `http://127.0.0.1:27420/mcp`.
 
 Starte `npm run dev` und öffne die [Vorschau](http://localhost:1420/preview/fur.html), um das Fell zu vergleichen, Ort und Zeit zu ändern oder eine Bewegung erneut abzuspielen.
+
+Für die Nachtszene wähle die schwarz-weiße Katze, Peking und den 14. September 2026 um 20:00 Uhr. Lass die Belichtung auf Automatik und klicke auf die Glühbirne.
 
 [Fellvorschau](../betacat-preview.gif) · [V5.1.9_r01](../betacat-v5.1.9-r01-demo.gif)
 

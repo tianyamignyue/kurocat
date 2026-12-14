@@ -12,6 +12,8 @@ Selecione **Pelagem** na área de trabalho ou no OBS. A posição do Sol e da Lu
 | :---: | :---: |
 | [![Luz do dia e iluminação noturna](../betacat-daylight.gif)](../betacat-daylight.gif) | [![3D clássico e pelagem](../betacat-fur.gif)](../betacat-fur.gif) |
 
+Ao trocar a pelagem ou remover uma textura personalizada, a iluminação do modo ativo é mantida. A prévia usa os mesmos reflexos no contorno e na camada externa dos pelos que o gato da área de trabalho.
+
 A barra do Codex agora mostra o projeto e a ação em andamento. Quando o cliente fornece os dados, também aparecem o resultado, a duração ou o código de saída. As sessões são exemplos.
 
 | Ações e resultados do Codex · V5.2.4_r01 | Sessões de IA em paralelo · V5.1.9_r01 |
@@ -37,6 +39,8 @@ Esta versão adiciona piano, modo de ritmo, aquário, habilidades e visuais da c
 Instale Node.js, Rust e os requisitos do Tauri 2. Execute `npm ci` e `npm run tauri:dev`. Clique com o botão direito no gato para abrir as configurações. O endereço MCP é `http://127.0.0.1:27420/mcp`.
 
 Execute `npm run dev` e abra a [prévia](http://localhost:1420/preview/fur.html) para comparar camadas de pelo, mudar o local e o horário ou repetir uma ação.
+
+Para reproduzir a cena noturna, escolha o gato preto e branco, Pequim e o dia 14 de setembro de 2026 às 20:00. Mantenha a exposição automática e clique na lâmpada.
 
 [Prévia da pelagem](../betacat-preview.gif) · [V5.1.9_r01](../betacat-v5.1.9-r01-demo.gif)
 
