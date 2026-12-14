@@ -509,6 +509,7 @@ function buildSalmon3D(): SalmonRig {
     pupil.position.set(-0.103, 0.024, s * 0.056);
 
     const glint = new THREE.Mesh(glintGeo, glintMat);
+    glint.userData.ignorePartLighting = true;
     glint.position.set(-0.107, 0.031, s * 0.063);
 
     const gill = new THREE.Mesh(gillGeo, gillMat);
@@ -732,6 +733,7 @@ function buildLobster3D(): LobsterRig {
     eye.position.set(s * 0.042, 0.16, 0.044);
 
     const glint = new THREE.Mesh(glintGeo, glintMat);
+    glint.userData.ignorePartLighting = true;
     glint.position.set(s * 0.046, 0.166, 0.06);
 
     whole.add(stalk, eye, glint);
@@ -1070,6 +1072,9 @@ function buildRoyalCrown3DInternal(
         },
   );
 
+  goldMat.userData.metalness = 0.74;
+  goldMat.userData.roughness = 0.29;
+
   // Accent finials & embossed trim
   const pearlGoldMat = createCrownStudioMat(
     isDiamond
@@ -1094,6 +1099,8 @@ function buildRoyalCrown3DInternal(
           glowIntensity: 0.12,
         },
   );
+  pearlGoldMat.userData.metalness = 0.56;
+  pearlGoldMat.userData.roughness = 0.26;
 
   // Deep royal crimson (gold) OR midnight-sapphire (diamond) velvet inner cushion dome
   const velvetMat = createCrownStudioMat(
@@ -1297,6 +1304,7 @@ function buildShowcaseCrown3D(variant: 'gold' | 'diamond' = 'gold'): CrownShowca
     opacity: isDiamond ? 0.64 : 0.56,
   });
   const halo = new THREE.Mesh(new THREE.TorusGeometry(0.228, 0.0075, 10, 40), haloMat);
+  halo.userData.ignorePartLighting = true;
   halo.rotation.set(Math.PI * 0.45, 0.15, 0);
   halo.position.y = 0.005;
   group.add(halo);
@@ -1311,6 +1319,7 @@ function buildShowcaseCrown3D(variant: 'gold' | 'diamond' = 'gold'): CrownShowca
   const sparkles: THREE.Mesh[] = [];
   for (let i = 0; i < 4; i++) {
     const sp = new THREE.Mesh(sparkleGeo, sparkleMat);
+    sp.userData.ignorePartLighting = true;
     sp.scale.set(0.65, 1.45, 0.65);
     const a = (i / 4) * TAU + Math.PI * 0.25;
     sp.position.set(Math.cos(a) * 0.22, i % 2 === 0 ? 0.095 : -0.045, Math.sin(a) * 0.22);

@@ -1,5 +1,6 @@
 node_modules/
 .cache/
+/.playwright-mcp/
 dist/
 dist-web/
 src-tauri/target/

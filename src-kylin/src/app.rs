@@ -135,6 +135,7 @@ pub struct AppState {
     pub wardrobe_open: Arc<AtomicBool>,
     pub menu_anchor_tray: Arc<AtomicBool>,
     pub tail_picker_bounds: Arc<Mutex<Option<TailPickerBounds>>>,
+    pub bulb_bounds: Arc<Mutex<Option<[f64; 4]>>>,
     pub menu_creating: Arc<AtomicBool>,
     pub wardrobe_creating: Arc<AtomicBool>,
     pub wardrobe_keep_open: Arc<AtomicBool>,
@@ -3391,6 +3392,13 @@ fn start_hit_test_loop(app: AppHandle) {
                     night_lamp_rect,
                     companion_gift_rect,
                     picker_rects,
+                    bulb_rect: state.bulb_bounds.lock().unwrap().map(|bounds| {
+                        shift_rect(crate::linux_webview::norm_box_to_logical_rect(
+                            bounds,
+                            stage_log_w,
+                            stage_log_h,
+                        ))
+                    }),
                 };
                 if last_region_spec.as_ref() != Some(&spec) {
                     let shape = build_linux_input_region_shape(&spec);
@@ -4751,6 +4759,13 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
             *state.tail_picker_bounds.lock().unwrap() = bounds;
             json_ok(Value::Null)
         }
+        "set_bulb_bounds" => {
+            let bounds = args
+                .get("bounds")
+                .and_then(|v| serde_json::from_value::<[f64; 4]>(v.clone()).ok());
+            *state.bulb_bounds.lock().unwrap() = bounds;
+            json_ok(Value::Null)
+        }
         "save_tail_picker_selection" => {
             let key_ids: Vec<String> = args
                 .get("keyIds")
@@ -5071,6 +5086,7 @@ pub fn run_kylin_app() -> Result<(), String> {
         wardrobe_open: Arc::new(AtomicBool::new(false)),
         menu_anchor_tray: Arc::new(AtomicBool::new(false)),
         tail_picker_bounds: Arc::new(Mutex::new(None)),
+        bulb_bounds: Arc::new(Mutex::new(None)),
         menu_creating: Arc::new(AtomicBool::new(false)),
         wardrobe_creating: Arc::new(AtomicBool::new(false)),
         wardrobe_keep_open: Arc::new(AtomicBool::new(false)),

@@ -12,7 +12,13 @@
       nav { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; }
       label, select { cursor: pointer; }
       select { font: inherit; padding: 4px 8px; }
-      .viewport { display: grid; place-items: center; overflow: hidden; background: #f6f7f8;
+      .lighting { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+      .light-sources { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 10px;
+        border: 0; margin: 0; padding: 0; }
+      .light-sources:disabled { color: #59636a; }
+      .clock { display: inline-flex; align-items: center; gap: 6px; }
+      .clock output { font-variant-numeric: tabular-nums; }
+      .viewport { position: relative; display: grid; place-items: center; overflow: hidden; background: #f6f7f8;
         height: min(79vh, 780px); border-radius: 12px; }
       .viewport.dark { background: #242932; }
       iframe { display: block; border: 0; width: 100%; height: 100%; }
@@ -28,7 +34,12 @@
           <option value="classic">经典 3D</option>
           <option value="base">PBR 底毛</option>
           <option value="fins">底毛 + 轮廓毛</option>
-          <option value="shells" selected>轮廓毛 + 双层绒毛</option>
+          <option value="shells" selected>轮廓毛 + 分层绒毛</option>
+        </select></label>
+        <label>毛丝高光 <select id="fiber-light">
+          <option value="off">原有光照</option>
+          <option value="fins" selected>仅轮廓毛</option>
+          <option value="outer">轮廓毛 + 外层绒毛</option>
         </select></label>
         <label>视角 <select id="azimuth">
           <option value="0">正面</option><option value="-35">左侧 35°</option><option value="35">右侧 35°</option>
@@ -36,30 +47,139 @@
         <label><input id="closeup" type="checkbox" checked>近景</label>
         <label><input id="paused" type="checkbox">定格对比</label>
         <label><input id="dark" type="checkbox">深色背景</label>
+        <label>动作 <select id="action" disabled></select></label>
+        <button id="play-action" type="button" disabled>播放</button>
+        <div class="lighting">
+          <fieldset class="light-sources" aria-labelledby="light-label">
+            <strong id="light-label">毛皮光源</strong>
+            <label><input id="sun-light" type="checkbox" checked>太阳光</label>
+            <label><input id="moon-light" type="checkbox" checked>月光</label>
+            <label><input id="environment-light" type="checkbox" checked>环境光</label>
+            <label><input id="self-shadow" type="checkbox" checked>投影与自阴影</label>
+          </fieldset>
+          <span id="classic-light-note" hidden>经典 3D 使用内置着色</span>
+        </div>
+        <div class="lighting">
+          <label>地点 <select id="place">
+            <option value="39.9042,116.4074,8">北京</option>
+            <option value="35.6762,139.6503,9">东京</option>
+            <option value="1.3521,103.8198,8">新加坡</option>
+            <option value="64.1466,-21.9426,0">雷克雅未克</option>
+            <option value="-33.9249,18.4241,2">开普敦</option>
+            <option value="custom">自定义坐标</option>
+          </select></label>
+          <span id="coordinates" hidden>
+            <label>纬度 <input id="latitude" type="number" min="-90" max="90" step="any" value="39.9042" required></label>
+            <label>经度 <input id="longitude" type="number" min="-180" max="180" step="any" value="116.4074" required></label>
+            <label>UTC 偏移（小时）<input id="offset" type="number" min="-12" max="14" step="0.25" value="8" required></label>
+          </span>
+          <label>日期 <input id="sky-date" type="date" min="1900-01-01" max="2100-12-31" required></label>
+          <label>曝光 <select id="exposure"><option value="">自动</option>
+            <option value="15">固定 EV 15（日间）</option><option value="7">固定 EV 7（暮光）</option>
+            <option value="-3">固定 EV −3（月夜）</option></select></label>
+          <label class="clock">当地时间 <input id="light-time" type="range" min="0" max="1439" step="1"
+            aria-label="光照时间"><output for="light-time"></output></label>
+          <label><input id="local-time" type="checkbox" checked>跟随当前日期和时间</label>
+        </div>
       </nav>
       <div class="viewport closeup"><iframe title="猫咪毛皮实时预览"
-        src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=fur&amp;scale=0.92&amp;detail=compare"></iframe></div>
+        src="../obs.html?preview=1&amp;breed=tuxedo&amp;mode=fur&amp;scale=0.92&amp;detail=compare"></iframe>
+        <button id="pet-bulb" class="bulb-toggle" type="button" aria-label="灯泡" title="灯泡" aria-pressed="false" hidden disabled></button>
+      </div>
     </main>
-    <script>
+    <script type="module">
+      import { bulbButton as bulb, setBulbAvailable } from '../src/bulb.ts';
+
       const frame = document.querySelector('iframe');
       const viewport = frame.parentElement;
+      bulb.addEventListener('click', () => {
+        if (bulb.disabled) return;
+        bulb.setAttribute('aria-pressed', String(bulb.getAttribute('aria-pressed') !== 'true'));
+        update();
+      });
       const breed = document.querySelector('#breed');
+      const action = document.querySelector('#action');
+      const playAction = document.querySelector('#play-action');
+      function playSelectedAction() {
+        const paused = document.querySelector('#paused');
+        if (paused.checked) {
+          paused.checked = false;
+          update();
+        }
+        frame.contentWindow.postMessage({ type: 'fur-preview-action', action: action.value }, location.origin);
+      }
+      action.addEventListener('change', playSelectedAction);
+      playAction.addEventListener('click', playSelectedAction);
+      const clock = document.querySelector('#light-time');
+      const localTime = document.querySelector('#local-time');
+      const clockLabel = document.querySelector('output[for="light-time"]');
+      const place = document.querySelector('#place');
+      const date = document.querySelector('#sky-date');
+      const coordinates = document.querySelector('#coordinates');
+      const fields = [...coordinates.querySelectorAll('input')];
+      function displayClock() {
+        coordinates.hidden = place.value !== 'custom';
+        if (!coordinates.hidden && fields.some(field => !field.reportValidity())) return;
+        const [latitude, longitude, offset] = coordinates.hidden
+          ? place.value.split(',').map(Number) : fields.map(field => field.valueAsNumber);
+        if (localTime.checked) {
+          const now = new Date(Date.now() + offset * 3600000);
+          date.value = now.toISOString().slice(0, 10);
+          clock.value = now.getUTCHours() * 60 + now.getUTCMinutes();
+        }
+        const minute = Number(clock.value);
+        const time = [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, '0')).join(':');
+        clockLabel.value = time;
+        clock.setAttribute('aria-valuetext', time);
+        if (!date.reportValidity()) return;
+        const ev = document.querySelector('#exposure').value;
+        return { latitude, longitude, fixedEV: ev === '' ? undefined : Number(ev),
+          timestamp: date.valueAsNumber + minute * 60000 - offset * 3600000 };
+      }
       function update() {
+        const sky = displayClock();
+        if (!sky) return;
         viewport.classList.toggle('dark', document.querySelector('#dark').checked);
         viewport.classList.toggle('closeup', document.querySelector('#closeup').checked);
         const paused = document.querySelector('#paused').checked;
         const angle = document.querySelector('#azimuth');
         angle.disabled = paused;
+        const detail = document.querySelector('#detail').value;
+        const fiberLight = document.querySelector('#fiber-light');
+        fiberLight.disabled = detail === 'classic' || detail === 'base';
+        fiberLight.querySelector('[value="outer"]').disabled = detail !== 'shells';
+        if (detail === 'fins' && fiberLight.value === 'outer') fiberLight.value = 'fins';
+        if (detail === 'classic') setBulbAvailable(false);
+        document.querySelector('.light-sources').disabled = detail === 'classic';
+        document.querySelector('#classic-light-note').hidden = detail !== 'classic';
         frame.contentWindow.postMessage({ type: 'fur-comparison',
-          breed: breed.value, detail: document.querySelector('#detail').value, azimuth: Number(angle.value), paused }, location.origin);
+          sky, lightMinute: Number(clock.value),
+          lights: { bulb: bulb.getAttribute('aria-pressed') === 'true',
+            sun: document.querySelector('#sun-light').checked, moon: document.querySelector('#moon-light').checked,
+            selfShadow: document.querySelector('#self-shadow').checked,
+            environment: document.querySelector('#environment-light').checked },
+          breed: breed.value, detail, fiberLighting: fiberLight.value, azimuth: Number(angle.value), paused }, location.origin);
       }
-      document.querySelector('nav').addEventListener('change', update);
+      clock.addEventListener('input', () => { localTime.checked = false; update(); });
+      date.addEventListener('input', () => { localTime.checked = false; });
+      document.querySelector('nav').addEventListener('change', event => {
+        if (event.target !== clock && event.target !== action) update();
+      });
+      displayClock();
+      setInterval(() => { if (localTime.checked) update(); }, 15000);
       window.addEventListener('message', event => {
-        if (event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.type !== 'fur-comparison-ready') return;
+        if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+        if (event.data?.type === 'fur-bulb-availability') {
+          setBulbAvailable(event.data.available === true);
+          return;
+        }
+        if (event.data?.type !== 'fur-comparison-ready') return;
         const selected = breed.value;
         breed.replaceChildren(...event.data.breeds.map(cat => new Option(cat.name, cat.id)));
         breed.value = selected;
         breed.disabled = false;
+        action.replaceChildren(...event.data.actions.map(name => new Option(name, name)));
+        action.disabled = playAction.disabled = false;
         update();
       });
     </script>

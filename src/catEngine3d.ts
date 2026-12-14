@@ -1,3 +1,4 @@
+import { withPartPaint } from './petPartMaterials';
 import { PointingAction, type PawGesture, type PointingPriority, type PointTargetSource } from './pointingAction';
 import { PawForeground } from './pawForeground';
 import { PawIkCurve } from './pawIk3d';
@@ -5,6 +6,7 @@ import { DeskPawReach3D, deskPawReach } from './deskPawReach3d';
 import { PAW_IK_PROFILES } from './pawIkProfiles';
 import { TailKeyIk } from './tailKeyIk';
 import * as THREE from 'three';
+import { createDesktopShadowMaterial } from './contactSoftShadows';
 import {
   isNonCatBreedId,
   resolveCatContour,
@@ -26,12 +28,15 @@ import siameseYowl from './handoverLite/yowl.json';
 import { HandoverStage, type HandoverStageHost } from './handoverStage';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatPhase, type TreatStatusSnapshot } from './treatTypes';
 import { computeAnchoredScreenGaze, type ScreenGazeAnchorPoint } from './obsEyeAnchor';
-import type { FurDetailMode } from './furVolume3d';
+import { buildRoyalCrown3D, WEARABLE_CROWN_CALIBRATION } from './fishingCatches3d';
+import type { FiberLighting, FurDetailMode } from './furVolume3d';
 import {
   FurShaderSystem,
   resolveFurPalette3D,
   type FurPalette3D,
   type PlushFurConfig,
+  type FurLightSources,
+  type PreviewSky,
   type RenderStyle3D,
 } from './furShader3d';
 import { NightLamp3D } from './nightLamp3d';
@@ -483,6 +488,30 @@ function getFxTexture(
   return tex;
 }
 
+// Sweep a quarter-circle between the floor and wall, with continuous normals at both tangents.
+function makeCyclorama(): THREE.BufferGeometry {
+  const radius = 0.55, back = -1.65, floor = -0.012;
+  const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+  function row(z: number, y: number, ny: number, nz: number): void {
+    const i = positions.length / 3;
+    positions.push(-12, y, z, 12, y, z);
+    normals.push(0, ny, nz, 0, ny, nz);
+    if (i) indices.push(i - 2, i - 1, i, i - 1, i + 1, i);
+  }
+  row(12, floor, 1, 0);
+  for (let i = 0; i <= 16; i++) {
+    const angle = i * Math.PI / 32;
+    row(back + radius * (1 - Math.sin(angle)), floor + radius * (1 - Math.cos(angle)),
+      Math.cos(angle), Math.sin(angle));
+  }
+  row(back, 12, 0, 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
 function makeSoftShadowTex(): THREE.CanvasTexture {
   const key = 'shadow:cat';
   const hit = spriteTexCache.get(key);
@@ -530,49 +559,7 @@ function makeBlushTexture(): THREE.CanvasTexture {
  * - Zero-seam slanted grumpy upper eyelid clip revealing real 3D shaded fur/mask underneath
  * - Strict inside-iris pupil clipping & real 3D depthTest occlusion when orbiting behind the cat
  */
-function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    extensions: { derivatives: true } as unknown as THREE.ShaderMaterialParameters['extensions'],
-    uniforms: {
-      uSide: { value: side },
-      uScale: { value: new THREE.Vector2(0.156 / EYE_MAX_RX, 0.136 / EYE_MAX_RY) },
-      uTilt: { value: side * -0.09 },
-      uEyeTop: { value: new THREE.Color('#d7f346') },
-      uEyeBottom: { value: new THREE.Color('#bde62c') },
-      uPupilCol: { value: new THREE.Color('#0c0d0f') },
-      uLashCol: { value: new THREE.Color('#0b0c10') },
-      uPupilCenter: { value: new THREE.Vector2(0, 0) },
-      uPupilRad: { value: new THREE.Vector2(0.43, 0.67) },
-      uPupilShape: { value: 0 },
-      uCross: { value: 0 },
-      uRestCross: { value: 0 },
-      uRestSquint: { value: 0 },
-      uLowerSquint: { value: 0 },
-      uEyelinerAmt: { value: 0 },
-      uCurious: { value: 0 },
-      uDizzy: { value: 0 },
-      uDizzyPhase: { value: 0 },
-      uShineAmt: { value: 0 },
-      uCatchlightStyle: { value: 2 },
-      uIs3D: { value: 1 },
-      uLimbalAmt: { value: 0.28 },
-      uEyeliner: { value: 0 },
-    },
-    transparent: true,
-    depthTest: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    side: THREE.FrontSide,
-    vertexShader: `
-      varying vec2 vEye;
-      void main() {
-        vEye = uv * 2.0 - 1.0;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
+const eyePaint = `
       #if __VERSION__ >= 300 || defined(GL_OES_standard_derivatives)
         #define EYE_FWIDTH(x) fwidth(x)
       #else
@@ -598,12 +585,13 @@ function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
       uniform float uDizzyPhase;
       uniform float uShineAmt;
       uniform float uCatchlightStyle;
-      uniform float uIs3D;
       uniform float uLimbalAmt;
       uniform float uEyeliner;
-      varying vec2 vEye;
+      #ifdef PBR_EYE
+        uniform float uPupilWidth;
+      #endif
 
-      void main() {
+      vec4 paintEye(vec2 vEye, float sculpt) {
         // Apply KuroCat's subtle cheeky outward eye tilt
         float ct = cos(uTilt);
         float st = sin(uTilt);
@@ -688,7 +676,7 @@ function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
         // Luminous glass-cabochon iris gradient
         float ty = clamp(0.5 - p.y * 0.5, 0.0, 1.0);
         vec3 col = mix(uEyeTop, uEyeBottom, ty);
-        if (uIs3D > 0.5) {
+        if (sculpt > 0.5) {
           col *= mix(1.0, 0.88, smoothstep(0.26, 0.94, p.y));
           float crescent = smoothstep(0.08, 0.85, -p.y) * (1.0 - smoothstep(0.68, 0.94, r));
           col = mix(col, min(col * 1.18 + vec3(0.04), vec3(1.0)), crescent * 0.36);
@@ -703,7 +691,13 @@ function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
         }
 
         // Crisp analytical pupil strictly clipped inside iris boundary (oval / round / sharp cat slit / dot / star)
-        vec2 pd = (p - uPupilCenter) / max(uPupilRad, vec2(0.05));
+        vec2 pupilRad = uPupilRad;
+        vec2 pupilCenter = uPupilCenter;
+        #ifdef PBR_EYE
+          pupilRad.x = min(0.90, pupilRad.x * uPupilWidth);
+          pupilCenter.x = clamp(pupilCenter.x, pupilRad.x - 1.0, 1.0 - pupilRad.x);
+        #endif
+        vec2 pd = (p - pupilCenter) / max(pupilRad, vec2(0.05));
         float pr;
         if (uPupilShape > 1.5 && uPupilShape < 2.5) {
           // Sharp vertical feline slit
@@ -722,6 +716,7 @@ function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
 
         // Specular catchlights:
         // uCatchlightStyle: 0 = none, 1 = single crisp dot, 2 = classic double dot, 3 = 4-point star sparkle
+        #ifndef PBR_EYE
         if (uShineAmt > 0.02) {
           float sAmt = clamp(uShineAmt, 0.0, 1.35);
           bool isStar = uCatchlightStyle > 2.5;
@@ -767,6 +762,7 @@ function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
           col = mix(col, vec3(1.0), hi * min(1.0, uShineAmt * 1.15));
         }
 
+        #endif
         // Hypnotic spinning Archimedean spiral eyes (蚊香眼 🌀) when shaken dizzy!
         if (uDizzy > 0.01) {
           float turns = 2.25;
@@ -791,11 +787,62 @@ function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
 
         float alpha = max(outerMask * lidAlpha, eyelinerTailMask * lidAlpha);
         if (alpha < 0.008) discard;
-        gl_FragColor = vec4(col, alpha);
+        return vec4(col, alpha);
+      }`;
+
+function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
+  return withPartPaint(new THREE.ShaderMaterial({
+    extensions: { derivatives: true } as unknown as THREE.ShaderMaterialParameters['extensions'],
+    uniforms: {
+      uSide: { value: side },
+      uScale: { value: new THREE.Vector2(0.156 / EYE_MAX_RX, 0.136 / EYE_MAX_RY) },
+      uTilt: { value: side * -0.09 },
+      uEyeTop: { value: new THREE.Color('#d7f346') },
+      uEyeBottom: { value: new THREE.Color('#bde62c') },
+      uPupilCol: { value: new THREE.Color('#0c0d0f') },
+      uLashCol: { value: new THREE.Color('#0b0c10') },
+      uPupilCenter: { value: new THREE.Vector2(0, 0) },
+      uPupilRad: { value: new THREE.Vector2(0.43, 0.67) },
+      uPupilWidth: { value: 1 },
+      uPupilShape: { value: 0 },
+      uCross: { value: 0 },
+      uRestCross: { value: 0 },
+      uRestSquint: { value: 0 },
+      uLowerSquint: { value: 0 },
+      uEyelinerAmt: { value: 0 },
+      uCurious: { value: 0 },
+      uDizzy: { value: 0 },
+      uDizzyPhase: { value: 0 },
+      uShineAmt: { value: 0 },
+      uCatchlightStyle: { value: 2 },
+      uIs3D: { value: 1 },
+      uLimbalAmt: { value: 0.28 },
+      uEyeliner: { value: 0 },
+    },
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    side: THREE.FrontSide,
+    vertexShader: `
+      varying vec2 vEye;
+      void main() {
+        vEye = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      ${eyePaint}
+      uniform float uIs3D;
+      varying vec2 vEye;
+      void main() {
+        gl_FragColor = paintEye(vEye, uIs3D);
         #include <colorspace_fragment>
       }
     `,
-  });
+  }), { key: 'eye', glsl: '#define PBR_EYE\n' + eyePaint, sample: 'paintEye(partUv * 2.0 - 1.0, 0.0)', masked: true });
 }
 
 /**
@@ -1430,6 +1477,10 @@ export class KuroCatEngine3D {
   private readonly desk: KeyboardAndMouse3D;
   private readonly nightLamp: NightLamp3D;
   private readonly furSystem = new FurShaderSystem();
+  private previewLightMinute: number | null = null;
+  private previewLightSources?: FurLightSources;
+  private previewSky?: PreviewSky;
+  private lastLightTimestamp = -1;
 
   private readonly catRoot = new THREE.Group();
   // Scale around the seated hind toes, about 0.50 local units in front of the root.
@@ -1485,7 +1536,8 @@ export class KuroCatEngine3D {
   private noseRimMesh!: THREE.Mesh;
   private earsHidden = false;
   private readonly lickTongueMesh!: THREE.Mesh;
-  private readonly catShadow!: THREE.Mesh;
+  private readonly catShadow: THREE.Mesh;
+  private readonly backdrop: THREE.Mesh<THREE.BufferGeometry, THREE.ShadowMaterial>;
   private readonly hindPaws: Array<{ mesh: THREE.Mesh; baseX: number; baseY: number; baseZ: number }> = [];
   private readonly tailHitMeshes: THREE.Object3D[] = [];
 
@@ -2108,6 +2160,7 @@ export class KuroCatEngine3D {
   private pendingHandoverFrom: CatSkinConfig | null = null;
   private pendingHandoverTarget: CatSkinConfig | null = null;
   private readonly handleContextRestored = (): void => {
+    this.furSystem.invalidateBaseColors();
     this.applyChromaKeyState();
     this.wakeRendering();
   };
@@ -2156,13 +2209,21 @@ export class KuroCatEngine3D {
         map: makeSoftShadowTex(),
         transparent: true,
         depthWrite: false,
-        opacity: 0.78,
       }),
     );
     this.catShadow.rotation.order = 'ZYX';
     this.catShadow.rotation.set(-Math.PI / 2, 0, 0);
     this.catShadow.position.set(0, 0.003, 0.02);
     this.catRoot.add(this.catShadow);
+
+    this.backdrop = new THREE.Mesh(makeCyclorama(), createDesktopShadowMaterial(
+      this.furSystem.desktopSkyLight, this.furSystem.desktopShadowWeights));
+    this.backdrop.renderOrder = -1;
+    this.backdrop.name = 'Studio cyclorama';
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
+    this.backdrop.receiveShadow = true;
+    this.backdrop.visible = false;
+    this.scene.add(this.backdrop);
 
     // Exact measured KuroCat BODY_SLICES (forehead 49 -> cheeks 60 -> plush neck 52 -> chest 62 -> belly 70 -> thighs 73 -> base 46)
     const bodyCurve = new THREE.CatmullRomCurve3(
@@ -2224,6 +2285,8 @@ export class KuroCatEngine3D {
     this.collarR = this.radiusAtY(this.collarY);
     this.collarMat = new THREE.MeshBasicMaterial({ color: '#d9483b' });
     const bellMat = new THREE.MeshBasicMaterial({ color: '#edb938' });
+    bellMat.userData.metalness = 0.8;
+    bellMat.userData.roughness = 0.32;
     const band = createCleanLimb(this.collarGroup, {
       segments: 38,
       radial: 8,
@@ -2355,7 +2418,7 @@ export class KuroCatEngine3D {
       blush.renderOrder = 9;
       blush.visible = false;
 
-      this.headMount.add(blush, eyeMesh, closedArc.mesh, squintSlit.mesh, happyArc.mesh);
+      this.addFacialFeatures(blush, eyeMesh, closedArc.mesh, squintSlit.mesh, happyArc.mesh);
       this.eyes.push({
         s,
         mesh: eyeMesh,
@@ -2376,11 +2439,12 @@ export class KuroCatEngine3D {
     this.eyebrowMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.eyebrowMat);
     this.eyebrowMesh.renderOrder = 13;
     this.eyebrowMesh.visible = false;
-    this.headMount.add(this.whiskerMesh, this.eyebrowMesh);
+    this.addFacialFeatures(this.whiskerMesh, this.eyebrowMesh);
 
     // 8) Delicate 3D Nose, Sculpted Mouth & Optional Blep Tongue
     {
       const NY = -0.042;
+      this.noseMat.userData.roughness = 0.48;
       this.noseMesh = new THREE.Mesh(this.buildNoseGeometry('cat', 1.0), this.noseMat);
       this.noseMesh.position.set(0, NY, this.surfaceZ(0, NY) + 0.024);
       this.noseMesh.renderOrder = 12;
@@ -2405,7 +2469,7 @@ export class KuroCatEngine3D {
       this.blepMesh.visible = false;
 
       this.faceGroup.add(this.noseMesh, this.mouthTube.mesh, this.blepMesh);
-      this.headMount.add(this.faceGroup);
+      this.addFacialFeatures(this.faceGroup);
 
       // 8a) Expressive 3D Yawn Mouth (cat "ω" upper lip anchored strictly BELOW nose + soft rounded jaw & nested pink tongue!)
       const yawnY = -0.092;
@@ -2448,7 +2512,7 @@ export class KuroCatEngine3D {
       this.yawnGroup.position.set(0, yawnY, yawnZ);
       this.yawnGroup.rotation.x = 0.14;
       this.yawnGroup.visible = false;
-      this.headMount.add(this.yawnGroup);
+      this.addFacialFeatures(this.yawnGroup);
 
       // 8b) Expressive 3D Cat Yowl Mouth ("老吴~" angry meow — plush feline "ω" upper muzzle lip, tapered rounded lower jaw & nested pink tongue!)
       const yowlShape = new THREE.Shape();
@@ -2519,7 +2583,7 @@ export class KuroCatEngine3D {
       this.yowlGroup.position.set(0, yawnY, yawnZ + 0.001);
       this.yowlGroup.rotation.x = 0.14;
       this.yowlGroup.visible = false;
-      this.headMount.add(this.yowlGroup);
+      this.addFacialFeatures(this.yowlGroup);
 
       this.lickTongueMesh = new THREE.Mesh(
         new THREE.CircleGeometry(0.040, 16),
@@ -2535,7 +2599,7 @@ export class KuroCatEngine3D {
       this.lickTongueMesh.position.set(0, -0.112, this.surfaceZ(0, -0.112) + 0.032);
       this.lickTongueMesh.renderOrder = 16;
       this.lickTongueMesh.visible = false;
-      this.headMount.add(this.lickTongueMesh);
+      this.addFacialFeatures(this.lickTongueMesh);
     }
 
     // 8b) Sculpted 3D Gaming Headset (auto-equipped on PC game detection or manual toggle!)
@@ -2560,7 +2624,6 @@ export class KuroCatEngine3D {
     });
     this.tailHitMeshes.push(this.tailLimb.fill.mesh, ...this.tailLimb.caps);
 
-    // 10) Sleek Unified KuroCat Arms + Soft Sculpted Plush Paws (tuck neatly onto front belly when idle!)
     const singleToeGeo = new THREE.PlaneGeometry(0.024, 0.28);
     singleToeGeo.rotateX(-Math.PI / 2);
     const mergedToesGeo = mergeStaticGeometries([
@@ -2569,6 +2632,7 @@ export class KuroCatEngine3D {
     ]);
     singleToeGeo.dispose();
 
+    // 10) Sleek Unified KuroCat Arms + Soft Sculpted Plush Paws (tuck neatly onto front belly when idle!)
     for (const s of [-1, 1] as const) {
       const limb = createCleanLimb(this.scene, {
         segments: 20,
@@ -2585,11 +2649,12 @@ export class KuroCatEngine3D {
       paw.renderOrder = 20;
       const toes = new THREE.Mesh(mergedToesGeo, this.toeMat);
       toes.renderOrder = 21;
+      toes.userData.castPartShadow = false;
       paw.add(toes);
 
       const tuckArc = new THREE.Mesh();
       tuckArc.visible = false;
-      // An isolated pass preserves self-occlusion of the limb, paw and toes.
+      // An isolated pass preserves self-occlusion of the limb and paw.
       const layer = s < 0 ? 1 : 2;
       for (const mesh of [limb.fill.mesh, ...limb.caps, paw, toes]) mesh.layers.enable(layer);
       this.scene.add(paw);
@@ -2662,9 +2727,12 @@ export class KuroCatEngine3D {
    * - Luminous KuroCat-lime / cyan-RGB breathing LED rings + curved boom microphone
    */
   private buildGamingHeadset(): void {
+    this.headsetLedMat.userData.emissiveIntensity = 0.22;
+    this.headsetMicLedMat.userData.emissiveIntensity = 0.22;
     const shellMat = createHeadsetMaterial('#242934', 0.28, 0.28, '#8da4c9');
     const padMat = createHeadsetMaterial('#384050', 0.12, 0.16, '#7f8da6');
     const metalMat = createHeadsetMaterial('#a2afc4', 0.58, 0.34, '#e6f0ff');
+    metalMat.userData.metalness = 0.75;
     const boomMat = createHeadsetMaterial('#202530', 0.20, 0.20, '#7889a6');
     this.headsetShaderMats.push(shellMat, padMat, metalMat, boomMat);
 
@@ -2827,7 +2895,7 @@ export class KuroCatEngine3D {
   }
 
   private makePlushPawGeo(): THREE.SphereGeometry {
-    const g = new THREE.SphereGeometry(1, 18, 12);
+    const g = new THREE.SphereGeometry(1, 32, 18);
     const q = g.attributes.position;
     for (let i = 0; i < q.count; i++) {
       const x = q.getX(i);
@@ -3814,7 +3882,7 @@ export class KuroCatEngine3D {
     const distance = Math.hypot(wrist.x - arm.s * 0.24, wrist.y - 0.16, wrist.z - 0.54);
     const contact = tuck * (1 - smoothstep(0.10, 0.32, distance));
     // Curve along the rounded flank while keeping the shoulder and paw anchored.
-    const bend = this.tmpArmOff.set(arm.s * 0.10, 0, 0.14)
+    const bend = this.tmpArmOff.set(arm.s * 0.09, 0, 0.23)
       .multiply(this.catRoot.scale).applyQuaternion(this.catRoot.quaternion);
     arm.c1.addScaledVector(bend, contact);
     arm.c2.addScaledVector(bend, 0.55 * contact);
@@ -3947,11 +4015,57 @@ export class KuroCatEngine3D {
       this.camera.updateProjectionMatrix();
     }
     this.lastCamKey = '';
-    if (stageViewActive && !this.disposed) this.renderer.render(this.scene, this.camera);
+    if (stageViewActive && !this.disposed) this.renderSnapshot();
   }
 
   public renderSnapshot(): void {
-    if (!this.disposed && !this.isContextLost()) this.renderer.render(this.scene, this.camera);
+    this.syncDaylight();
+    if (!this.disposed && !this.isContextLost()) {
+      this.furSystem.bakeBaseColors(this.renderer);
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  public onBulbAvailabilityChange?: (available: boolean) => void;
+
+  public get bulbAvailable(): boolean {
+    return this.renderer.shadowMap.enabled && this.furSystem.isNight;
+  }
+
+  public setBulbEnabled(enabled: boolean): void {
+    if (enabled) this.syncDaylight();
+    this.furSystem.setBulbEnabled(enabled);
+    this.wakeRendering();
+  }
+
+  public setPreviewLighting(minute: number | null, sources: FurLightSources, sky?: PreviewSky): void {
+    this.previewSky = sky;
+    this.previewLightSources = sources;
+    this.previewLightMinute = minute !== null && Number.isFinite(minute)
+      ? Math.max(0, Math.min(1439, Math.floor(minute))) : null;
+    this.lastLightTimestamp = -1;
+    this.syncDaylight();
+  }
+
+  private syncDaylight(): void {
+    if (!this.renderer.shadowMap.enabled) return;
+    this.furSystem.followShadowCenter(this.catRoot.position);
+    const timestamp = this.previewSky?.timestamp ?? Math.floor(Date.now() / 5000) * 5000;
+    if (timestamp === this.lastLightTimestamp) {
+      this.furSystem.updateExposure();
+    } else {
+      this.lastLightTimestamp = timestamp;
+      const instant = new Date(timestamp);
+      if (!this.previewSky && this.previewLightMinute !== null) {
+        instant.setHours(Math.floor(this.previewLightMinute / 60), this.previewLightMinute % 60);
+      }
+      const wasNight = this.furSystem.isNight;
+      this.furSystem.setDaylight(instant, this.previewLightSources, this.previewSky);
+      if (wasNight !== this.furSystem.isNight) this.onBulbAvailabilityChange?.(this.bulbAvailable);
+    }
+    for (const eye of this.eyes) {
+      eye.mat.uniforms.uPupilWidth.value = this.furSystem.sampleEyeLighting(eye.mesh);
+    }
   }
 
   /**
@@ -3968,6 +4082,7 @@ export class KuroCatEngine3D {
 
     const prevBg = this.scene.background;
     const prevShadowVis = this.catShadow.visible;
+    const prevBackdropVis = this.backdrop.visible;
     const prevDpr = this.renderer.getPixelRatio();
     const prevW = this.viewportSize.x || this.canvas.clientWidth || 420;
     const prevH = this.viewportSize.y || this.canvas.clientHeight || 440;
@@ -3995,6 +4110,7 @@ export class KuroCatEngine3D {
       this.scene.background = null;
       this.renderer.setClearColor(0x000000, 0);
       this.catShadow.visible = false;
+      this.backdrop.visible = false;
 
       // Apply expressive pose override for built-in / parametric cats without mutating simulation timers
       if (!this.activeCustomAdapter && pose !== 'current') {
@@ -4090,6 +4206,7 @@ export class KuroCatEngine3D {
     } finally {
       this.scene.background = prevBg;
       this.catShadow.visible = prevShadowVis;
+      this.backdrop.visible = prevBackdropVis;
       if (this.chromaKeyBg) {
         this.renderer.setClearColor(new THREE.Color(this.chromaKeyBg), 1);
       } else {
@@ -4327,9 +4444,7 @@ export class KuroCatEngine3D {
       // ignore on context loss
     }
     this.releaseCachedResources();
-    if (!this.displaySleeping && !this.isContextLost()) {
-      this.renderer.render(this.scene, this.camera);
-    }
+    if (!this.displaySleeping) this.renderSnapshot();
   }
 
   public dispose(): void {
@@ -4340,6 +4455,7 @@ export class KuroCatEngine3D {
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.onAfterRender = null;
     this.stop();
+    this.setPartRendering(false);
     if (this.knittingProps3d) {
       this.scene.remove(this.knittingProps3d.root);
       this.knittingProps3d.dispose();
@@ -4590,6 +4706,9 @@ export class KuroCatEngine3D {
       this.idleTimer = null;
       this.isIdlePacing = true;
       this.deepSleepFrozen = true;
+      if (this.onBulbAvailabilityChange && this.renderer.shadowMap.enabled) {
+        this.idleTimer = window.setTimeout(this.checkSleepingDaylight, 60_000);
+      }
       this.releaseCachedResources();
       this.onDeepSleep?.();
       return;
@@ -5003,9 +5122,61 @@ export class KuroCatEngine3D {
     this.wakeRendering();
   }
 
-  public setRenderStyle(style: RenderStyle3D, physicalFur = false, detail: FurDetailMode = 'base'): void {
-    if (this.furSystem.setPhysical(this.scene, physicalFur && style === '3d')) this.wakeRendering();
-    if (this.furSystem.setDetail(this.scene, physicalFur && style === '3d' ? detail : 'base')) this.wakeRendering();
+  private addFacialFeatures(...features: THREE.Object3D[]): void {
+    for (const feature of features) {
+      feature.traverse(mesh => {
+        if (mesh instanceof THREE.Mesh) mesh.userData.castPartShadow = false;
+      });
+    }
+    this.headMount.add(...features);
+  }
+
+  public get physicalFurEnabled(): boolean {
+    return this.renderer.shadowMap.enabled;
+  }
+
+  public get sceneSkyLight(): THREE.IUniform<THREE.Color> {
+    return this.furSystem.desktopSkyLight;
+  }
+
+  public setScenePartRendering(root: THREE.Object3D, enabled = this.physicalFurEnabled): void {
+    this.furSystem.setPartRendering(root, enabled);
+  }
+
+  private setPartRendering(enabled: boolean): void {
+    for (const root of [this.headMount, this.collarGroup, this.nameTag3d.collarTagRoot, this.treatGroup,
+      this.desk.deskGroup, this.nightLamp.root, ...this.arms.map(arm => arm.paw),
+      this.redRibbonGroup, this.knittingProps3d?.root, this.santaHat3d?.root]) {
+      if (!root) continue;
+      this.setScenePartRendering(root, enabled);
+    }
+  }
+
+  public setRenderStyle(style: RenderStyle3D, physicalFur = false, detail: FurDetailMode = 'base',
+    lighting: FiberLighting = 'fins'): void {
+    const pbr = physicalFur && style === '3d';
+    if (this.renderStyle !== style) this.desk.setStyle(style);
+    this.renderer.toneMapping = pbr ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    this.backdrop.material.visible = pbr;
+    if (this.renderer.shadowMap.enabled !== pbr) {
+      this.renderer.shadowMap.enabled = pbr;
+      this.lastLightTimestamp = -1;
+      // Seed the environment before creating the coat and accessory materials.
+      if (pbr) {
+        this.syncDaylight();
+      } else {
+        for (const eye of this.eyes) eye.mat.uniforms.uPupilWidth.value = 1;
+      }
+    }
+    const changed = this.furSystem.setPhysical(this.scene, pbr);
+    if (changed) {
+      this.setPartRendering(pbr);
+      this.syncFloorShadowVisibility(this.currentSkin?.id !== 'naiwa' && this.peekAmt < 0.35);
+      this.syncDeskFloorShadows();
+      this.wakeRendering();
+    }
+    const detailChanged = this.furSystem.setDetail(this.scene, pbr ? detail : 'base', lighting);
+    if (detailChanged) this.wakeRendering();
     if (this.renderStyle === style) return;
     if (this.film) this.cancelHandover();
     this.renderStyle = style;
@@ -5535,6 +5706,7 @@ export class KuroCatEngine3D {
 
       group.add(tailPivot);
       this.catRoot.add(group);
+      this.setScenePartRendering(group);
       this.redRibbonGroup = group;
       this.redRibbonTailPivot = tailPivot;
     }
@@ -5546,6 +5718,7 @@ export class KuroCatEngine3D {
 
   public setNameTag(config: Partial<CatNameTagConfig>): void {
     this.nameTag3d.setConfig(config);
+    this.furSystem.setPartRendering(this.nameTag3d.collarTagRoot);
     if (this.nameTag3d.isCollarTagActive()) {
       this.collarGroup.visible = false;
     } else {
@@ -5747,6 +5920,7 @@ export class KuroCatEngine3D {
 
   public setKeyboardConfig(layout: KeyboardLayoutId, orient: KeyboardOrientation, white = false): void {
     this.desk.rebuildBoard(layout, orient, white);
+    if (this.physicalFurEnabled) this.setScenePartRendering(this.desk.boardGroup);
     this.syncDeskFloorShadows();
     this.paws.L.keyId = null;
     this.paws.R.keyId = null;
@@ -5785,33 +5959,19 @@ export class KuroCatEngine3D {
 
   private applyChromaKeyState(): void {
     if (this.disposed) return;
-    if (this.chromaKeyBg) {
-      this.renderer.setClearColor(new THREE.Color(this.chromaKeyBg), 1);
-      this.catShadow.visible = false;
-    } else {
-      this.renderer.setClearColor(0x000000, 0);
-      this.catShadow.visible = clamp(this.peekAmt, 0, 1) < 0.35;
-    }
+    this.renderer.setClearColor(this.chromaKeyBg ?? 0x000000, this.chromaKeyBg ? 1 : 0);
+    this.syncFloorShadowVisibility(this.currentSkin?.id !== 'naiwa' && this.peekAmt < 0.35);
     this.syncDeskFloorShadows();
   }
 
+  private syncFloorShadowVisibility(visible: boolean): void {
+    const showShadow = visible && this.chromaKeyBg === null;
+    this.catShadow.visible = showShadow && !this.physicalFurEnabled;
+    this.backdrop.visible = showShadow && this.physicalFurEnabled;
+  }
+
   private syncDeskFloorShadows(): void {
-    const showFloorShadows = this.chromaKeyBg === null && this.currentSkin?.id !== 'naiwa';
-    this.desk.deskGroup.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      if (!(obj.geometry instanceof THREE.PlaneGeometry)) return;
-      if (obj.renderOrder !== 0) return;
-      if (Math.abs(obj.rotation.x + Math.PI / 2) > 0.01 || obj.position.y > 0.01) return;
-      const mat = obj.material;
-      if (
-        mat instanceof THREE.MeshBasicMaterial &&
-        mat.transparent &&
-        !mat.depthWrite &&
-        Boolean(mat.map)
-      ) {
-        obj.visible = showFloorShadows;
-      }
-    });
+    this.desk.setFloorShadowsVisible(this.chromaKeyBg === null && !this.physicalFurEnabled && this.currentSkin?.id !== 'naiwa');
   }
 
   public setTailKeyConfig(mode: TailKeyMode, keyIds: readonly string[]): void {
@@ -5941,6 +6101,8 @@ export class KuroCatEngine3D {
   private foregroundLayer = 0;
 
   private renderPet(): void {
+    this.furSystem.bakeBaseColors(this.renderer);
+    this.syncDaylight();
     if (this.foregroundLayer) {
       const overlay = this.foreground.begin(this.canvas);
       if (overlay) {
@@ -7237,6 +7399,7 @@ export class KuroCatEngine3D {
           crown.position.set(...WEARABLE_CROWN_CALIBRATION.position);
           crown.rotation.set(...WEARABLE_CROWN_CALIBRATION.rotation);
           this.headMount.add(crown);
+          this.setScenePartRendering(crown);
           this.crownGroup = crown;
           this.syncCrownMount();
           this.wakeRendering();
@@ -7259,6 +7422,7 @@ export class KuroCatEngine3D {
           crown.position.set(...WEARABLE_CROWN_CALIBRATION.position);
           crown.rotation.set(...WEARABLE_CROWN_CALIBRATION.rotation);
           this.headMount.add(crown);
+          this.setScenePartRendering(crown);
           this.diamondCrownGroup = crown;
           this.syncCrownMount();
           this.wakeRendering();
@@ -7277,6 +7441,7 @@ export class KuroCatEngine3D {
     if (!this.knittingProps3d) {
       this.knittingProps3d = new KnittingProps3D();
       this.scene.add(this.knittingProps3d.root);
+      this.setScenePartRendering(this.knittingProps3d.root);
     }
     return this.knittingProps3d;
   }
@@ -7285,6 +7450,7 @@ export class KuroCatEngine3D {
     if (!this.santaHat3d) {
       this.santaHat3d = new WearableSantaHat3D();
       this.headMount.add(this.santaHat3d.root);
+      this.setScenePartRendering(this.santaHat3d.root);
     }
     return this.santaHat3d;
   }
@@ -7659,6 +7825,7 @@ export class KuroCatEngine3D {
     this.treatBodyMat = createTexturedTreatMaterial(pouchTex, 0.22, 0.16, spec.pouchBase, 34.0);
     this.treatPureeMat = createTexturedTreatMaterial(pureeTex, 0.30, 0.18, spec.pureeHighlight, 22.0);
     const foilMat = createHeadsetMaterial('#d5dce5', 0.44, 0.22, '#f5f8fc');
+    foilMat.userData.metalness = 0.7;
     const foilInnerMat = createHeadsetMaterial('#695446', 0.08, 0.05, '#8a705d');
     const crimpMat = createTexturedTreatMaterial(crimpTex, 0.48, 0.24, '#eef3f9', 26.0);
     const is3dVal = this.renderStyle === '3d' ? 1.0 : 0.0;
@@ -7797,6 +7964,7 @@ export class KuroCatEngine3D {
     this.applyTreatFlavorMaterials();
     this.treatGroup.visible = false;
     this.scene.add(this.treatGroup);
+    this.furSystem.setPartRendering(this.treatGroup);
   }
 
   private applyTreatFlavorMaterials(): void {
@@ -8101,10 +8269,22 @@ export class KuroCatEngine3D {
 
   // ---- Internal helpers ----
 
+  // A sleeping desktop pet needs a new frame only when the sun crosses the horizon.
+  private readonly checkSleepingDaylight = (): void => {
+    this.idleTimer = null;
+    if (!this.deepSleepFrozen || !this.running || this.displaySleeping || this.disposed) return;
+    const available = this.bulbAvailable;
+    this.syncDaylight();
+    if (available !== this.bulbAvailable) this.renderSnapshot();
+    this.idleTimer = window.setTimeout(this.checkSleepingDaylight, 60_000);
+  };
+
   private wakeRendering(): void {
     if (this.disposed || this.displaySleeping || !this.running) return;
     // Wake immediately from true 0-FPS deep-sleep hibernation on any keystroke, mouse move, or interaction
     if (this.deepSleepFrozen) {
+      if (this.idleTimer !== null) window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
       this.deepSleepFrozen = false;
       this.deepSleepSinceMs = 0;
       this.isIdlePacing = false;
@@ -8352,6 +8532,7 @@ export class KuroCatEngine3D {
         this.desk.update(dt, this.leftMouseDown, this.rightMouseDown, this.sDeskHop.step(0, dt), 0, false);
         this.catShadow.visible = false;
         this.nightLamp.step(dt, true);
+        this.backdrop.visible = false;
         this.updateTransientFx(dt, t);
         catAudio.setPurrIntensity(0);
         // A contact frame must already have reached the renderer before the call starts.
@@ -8895,7 +9076,7 @@ export class KuroCatEngine3D {
       this.desk.deskGroup.position.set(0, deskHopY - peek * 1.65, 0);
     }
     this.desk.deskGroup.visible = peek < 0.85;
-    this.catShadow.visible = !isNaiwaStanding && this.chromaKeyBg === null && peek < 0.35;
+    this.syncFloorShadowVisibility(!isNaiwaStanding && peek < 0.35);
 
     // 3.5) Cozy vintage 3D pull-chain night lamp in front of the mouse + adorable paw-pull choreography!
     this.nightLamp.setDeskLayout(layoutId);
@@ -9865,7 +10046,7 @@ export class KuroCatEngine3D {
     this.headMount.updateMatrixWorld(false);
     const privacyCover = smoothstep(0.05, 0.92, this.privacyClose) * peekCalm;
     if (pointing) {
-      this.attachLocal(this.tmpPawLocal.set(pointing.gesture !== 'point' ? -0.54 : 0.54, 0.78, 0.22), this.pointShoulder);
+      this.attachLocal(this.tmpPawLocal.set(pointing.gesture !== 'point' ? -0.54 : 0.54, 0.80, 0.28), this.pointShoulder);
       this.camera.getWorldDirection(this.pointNormal);
       this.pointPlane.setFromNormalAndCoplanarPoint(this.pointNormal, this.pointShoulder);
       this.raycaster.setFromCamera(this.pointNdc, this.camera);

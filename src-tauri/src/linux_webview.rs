@@ -356,6 +356,7 @@ pub(crate) struct LinuxInputRegionSpec {
     pub night_lamp_rect: Option<(i32, i32, i32, i32)>,
     pub companion_gift_rect: Option<(i32, i32, i32, i32)>,
     pub picker_rects: Option<[(i32, i32, i32, i32); 3]>,
+    pub bulb_rect: Option<(i32, i32, i32, i32)>,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -624,6 +625,9 @@ pub(crate) fn build_linux_input_region_shape(
         }
     }
 
+    if let Some(rect) = spec.bulb_rect {
+        rects.push(rect);
+    }
     if spec.banner_open {
         let limit = crate::banner_hit_ry_limit_with_height(
             f64::from(stage_h),
@@ -769,6 +773,7 @@ mod tests {
             night_lamp_rect: None,
             companion_gift_rect: None,
             picker_rects: None,
+            bulb_rect: None,
         };
         let shape = build_linux_input_region_shape(&base);
         // Cat center, tail, and keyboard must ALWAYS be clickable
@@ -778,6 +783,12 @@ mod tests {
         // Transparent top-left & top-right corners must pass straight through
         assert!(!point_in_shape(&shape, 10, 10));
         assert!(!point_in_shape(&shape, 405, 15));
+        let bulb_shape = build_linux_input_region_shape(&LinuxInputRegionSpec {
+            bulb_rect: Some((376, 10, 34, 34)),
+            ..base.clone()
+        });
+        assert!(point_in_shape(&bulb_shape, 405, 15));
+        assert!(!point_in_shape(&bulb_shape, 415, 15));
 
         // Dragging expands to full window; click-through lock empties region completely
         let drag_shape = build_linux_input_region_shape(&LinuxInputRegionSpec {

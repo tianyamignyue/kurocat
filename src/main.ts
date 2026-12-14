@@ -1,6 +1,7 @@
 import { version as packageVersion } from '../package.json';
 import './pet.css';
 import { copyTextToClipboard as copyPlainTextToClipboard } from './clipboardText';
+import { bulbButton, setBulbAvailable } from './bulb';
 import type { PadPoint } from './trackpad';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
@@ -3755,6 +3756,24 @@ async function startPianoDesktop(preferredPieceKey?: string): Promise<void> {
 
 // Lazy-loaded Three.js 3D engine (NEVER imported when user stays in 2D mode -> +0 MB overhead!)
 let engine3d: KuroCatEngine3D | null = null;
+const bulbBoundsObserver = new ResizeObserver(() => {
+  const stage = petStageEl?.getBoundingClientRect();
+  const rect = bulbButton.getBoundingClientRect();
+  const bounds = stage?.width && stage.height && rect.width && rect.height ? [
+    (rect.left - stage.left) / stage.width, (rect.top - stage.top) / stage.height,
+    (rect.right - stage.left) / stage.width, (rect.bottom - stage.top) / stage.height,
+  ] : null;
+  void invoke('set_bulb_bounds', { bounds }).catch(console.warn);
+  syncWin7OverlayFn?.(false);
+});
+bulbBoundsObserver.observe(bulbButton);
+if (petStageEl) bulbBoundsObserver.observe(petStageEl);
+bulbButton.addEventListener('click', () => {
+  if (!engine3d || bulbButton.disabled || !active3d) return;
+  const enabled = bulbButton.getAttribute('aria-pressed') !== 'true';
+  bulbButton.setAttribute('aria-pressed', String(enabled));
+  engine3d.setBulbEnabled(enabled);
+});
 let loading3dPromise: Promise<void> | null = null;
 let dispose3dTimer: number | null = null;
 const IDLE_3D_DISPOSE_MS = 8000;
@@ -4877,6 +4896,8 @@ function syncEngine3DState(): void {
   engine3d.showKeyBubbles = settings.showKeyBubbles;
   apply3DRenderMode(engine3d, settings.renderMode ?? '3d');
   ensureWardrobeAssetsLoaded();
+  setBulbAvailable(engine3d.bulbAvailable);
+  engine3d.setBulbEnabled(!bulbButton.hidden && bulbButton.getAttribute('aria-pressed') === 'true');
   if (activeCat && !engine3d.isHandoverActive()) {
     engine3d.setCatSkin(activeCat);
   }
@@ -5118,6 +5139,8 @@ function activateRenderEngine(): void {
       cafePendingStart = false;
       syncExclusiveSceneActiveToBackend();
     }
+    setBulbAvailable(false);
+    if (active3d) engine3d?.setBulbEnabled(false);
     const handoffFrom3d = fishingSnapshot.active && fishingControllerKind === '3d';
     if (handoffFrom3d) {
       stopFishingDesktop();
@@ -5319,6 +5342,7 @@ function activateRenderEngine(): void {
         engine3d = created;
         wardrobeAcc3d = new accMod.AccessoryStage3D(created);
         wardrobeParts3d = new parts3dMod.CustomParts3DStage(created);
+        engine3d.onBulbAvailabilityChange = setBulbAvailable;
         engine3d.setDisplaySleeping(displaySleeping);
         lastTreatFedCount3d = 0;
         engine3d.onDeepSleep = () => {
@@ -9293,6 +9317,7 @@ async function bootstrap(): Promise<void> {
           rects.push(left, top, right, bot, radPx);
         };
 
+        if (!bulbButton.hidden) pushElementOverlayRect(bulbButton, 0);
         if (menuEl && !menuEl.classList.contains('hidden')) {
           pushElementOverlayRect(menuEl, 12);
         }

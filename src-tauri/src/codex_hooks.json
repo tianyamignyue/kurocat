@@ -8,6 +8,7 @@
           "tool": "codex_lifecycle",
           "input": {
             "hook_event_name": "${hook_event_name}",
+            "cwd": "${cwd}",
             "session_id": "${session_id}"
           },
           "timeout": 3
@@ -24,6 +25,9 @@
           "tool": "codex_lifecycle",
           "input": {
             "hook_event_name": "${hook_event_name}",
+            "cwd": "${cwd}",
+            "tool_input": "${tool_input}",
+            "tool_use_id": "${tool_use_id}",
             "session_id": "${session_id}",
             "tool_name": "${tool_name}"
           },
@@ -41,6 +45,8 @@
           "tool": "codex_lifecycle",
           "input": {
             "hook_event_name": "${hook_event_name}",
+            "cwd": "${cwd}",
+            "tool_input": "${tool_input}",
             "session_id": "${session_id}",
             "tool_name": "${tool_name}",
             "permission_mode": "${permission_mode}"
@@ -59,6 +65,9 @@
           "tool": "codex_lifecycle",
           "input": {
             "hook_event_name": "${hook_event_name}",
+            "cwd": "${cwd}",
+            "tool_input": "${tool_input}",
+            "tool_use_id": "${tool_use_id}",
             "session_id": "${session_id}",
             "tool_name": "${tool_name}",
             "tool_response": "${tool_response}"
@@ -77,6 +86,7 @@
           "tool": "codex_lifecycle",
           "input": {
             "hook_event_name": "${hook_event_name}",
+            "cwd": "${cwd}",
             "session_id": "${session_id}"
           },
           "timeout": 3
@@ -93,6 +103,7 @@
           "tool": "codex_lifecycle",
           "input": {
             "hook_event_name": "${hook_event_name}",
+            "cwd": "${cwd}",
             "session_id": "${session_id}"
           },
           "timeout": 3

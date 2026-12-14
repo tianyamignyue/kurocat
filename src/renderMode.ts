@@ -14,5 +14,5 @@ export function parseRenderMode(value: unknown): RenderMode | null {
 
 export function apply3DRenderMode(engine: KuroCatEngine3D, mode: RenderMode): void {
   const fur = mode === 'fur';
-  engine.setRenderStyle('3d', fur, fur ? 'shells' : 'base');
+  engine.setRenderStyle('3d', fur, fur ? 'shells' : 'base', fur ? 'outer' : 'off');
 }

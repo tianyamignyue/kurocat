@@ -31,7 +31,7 @@ import {
 import { isKeyboardLayoutId, normalizeKeyboardLayout, type KeyboardLayoutId } from './keyboardLayout';
 import { onLocaleLoaded, setActiveLocale } from './i18n';
 import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
-import type { FurDetailMode } from './furVolume3d';
+import type { FiberLighting, FurDetailMode } from './furVolume3d';
 import type { GamepadInputState } from './keyboard3d';
 import type { AccessoryStage3D } from './wardrobeAccessories';
 import type { CustomParts3DStage } from './wardrobeParts3d';
@@ -750,20 +750,60 @@ catAudio.setTypingSoundEnabled(false);
 const params = new URLSearchParams(window.location.search);
 const furComparison = params.get('preview') === '1' && params.get('detail') === 'compare';
 let previewDetail: FurDetailMode | 'classic' = 'shells';
+let previewFiberLighting: FiberLighting = 'fins';
 let previewAzimuth = 0;
 let previewPaused = false;
+const previewActions = new Map<string, (cat: KuroCatEngine3D) => void>([
+  ['伸懒腰', cat => cat.triggerStretchDemo()],
+  ['打哈欠', cat => cat.triggerYawnDemo()],
+  ['舔毛', cat => cat.triggerGroomDemo()],
+  ['踩奶', cat => cat.triggerKneadDemo()],
+  ['打瞌睡', cat => cat.triggerDozeDemo()],
+  ['睡觉', cat => cat.triggerSleepDemo()],
+  ['醒来', cat => cat.triggerWakeDemo()],
+  ['好奇', cat => cat.triggerCuriousDemo()],
+  ['开心', cat => cat.triggerHappyDemo()],
+  ['生气', cat => cat.triggerCrossDemo()],
+  ['碰鼻子', cat => cat.triggerBoopDemo()],
+  ['挠下巴', cat => cat.triggerChinScratchDemo()],
+  ['晕乎乎', cat => cat.triggerDizzyDemo()],
+  ['尾巴敲键', cat => cat.triggerTailPatDemo()],
+]);
 if (furComparison) {
   window.addEventListener('message', (event) => {
-    if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'fur-comparison') return;
+    if (event.origin !== location.origin || event.source !== parent) return;
+    if (event.data?.type === 'fur-preview-action') {
+      const play = previewActions.get(event.data.action);
+      if (engine3d && play && !previewPaused) {
+        engine3d.triggerWakeDemo();
+        play(engine3d);
+      }
+      return;
+    }
+    if (event.data?.type !== 'fur-comparison') return;
     const { breed, detail, paused, azimuth } = event.data;
     if (detail !== 'base' && detail !== 'fins' && detail !== 'shells' && detail !== 'classic') return;
     previewDetail = detail;
+    const lighting = event.data.fiberLighting;
+    previewFiberLighting = lighting === 'off' || lighting === 'outer' ? lighting : 'fins';
     if (breed !== overrideBreed && catList.some(cat => cat.id === breed && wantsObs3D(cat, 'fur'))) {
       overrideBreed = breed;
       applyState();
     }
     if (!engine3d) return;
-    engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail);
+    const lights = event.data.lights;
+    const sky = event.data.sky;
+    if (sky && (!Number.isFinite(sky.timestamp) || !Number.isFinite(new Date(sky.timestamp).getTime())
+      || !Number.isFinite(sky.latitude) || Math.abs(sky.latitude) > 90
+      || !Number.isFinite(sky.longitude) || Math.abs(sky.longitude) > 180)) return;
+    engine3d.setPreviewLighting(typeof event.data.lightMinute === 'number' ? event.data.lightMinute : null, {
+      sun: (lights?.sun ?? lights?.key) !== false, moon: (lights?.moon ?? lights?.key) !== false,
+      environment: lights?.environment !== false,
+      selfShadow: lights?.selfShadow !== false,
+    }, sky);
+    engine3d.setRenderStyle('3d', detail !== 'classic', detail === 'classic' ? 'base' : detail, previewFiberLighting);
+    engine3d.setBulbEnabled(lights?.bulb === true);
+    parent.postMessage({ type: 'fur-bulb-availability', available: engine3d.bulbAvailable }, location.origin);
     if (!paused && (azimuth === 0 || azimuth === 35 || azimuth === -35) && azimuth !== previewAzimuth) {
       engine3d.addOrbitDelta(azimuth - previewAzimuth, 0);
       previewAzimuth = azimuth;
@@ -1176,7 +1216,8 @@ function syncObs3D(
     const activeBreedId = activeCat?.id || getActiveObsBreedId();
     engine3d.showKeyBubbles = showBubbles;
     if (furComparison) {
-      engine3d.setRenderStyle('3d', previewDetail !== 'classic', previewDetail === 'classic' ? 'base' : previewDetail);
+      engine3d.setRenderStyle('3d', previewDetail !== 'classic', previewDetail === 'classic' ? 'base' : previewDetail,
+        previewFiberLighting);
     } else {
       apply3DRenderMode(engine3d, mode);
     }
@@ -1238,7 +1279,7 @@ function syncObs3D(
       active3d = true;
       if (furComparison) {
         const breeds = catList.filter(cat => wantsObs3D(cat, 'fur')).map(({ id, name }) => ({ id, name }));
-        parent.postMessage({ type: 'fur-comparison-ready', breeds }, location.origin);
+        parent.postMessage({ type: 'fur-comparison-ready', breeds, actions: [...previewActions.keys()] }, location.origin);
       }
       obsAgentCompanion.syncExternalActivityState();
     }
