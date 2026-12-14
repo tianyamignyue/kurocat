@@ -15,19 +15,6 @@ export interface FurLightSources {
   environment: boolean;
 }
 const ALL_LIGHT_SOURCES: FurLightSources = { sun: true, moon: true, environment: true };
-const moonlight = new THREE.Color(0xbfcfea);
-const daylight = new THREE.Color(0xffffff);
-const DAYLIGHT = [
-  { minute: 0, tint: moonlight },
-  { minute: 4 * 60, tint: moonlight },
-  { minute: 6 * 60 + 30, tint: new THREE.Color(0xffefdc) },
-  { minute: 10 * 60, tint: daylight },
-  { minute: 15 * 60, tint: daylight },
-  { minute: 18 * 60, tint: new THREE.Color(0xffdbc8) },
-  { minute: 21 * 60, tint: moonlight },
-  { minute: 24 * 60, tint: moonlight },
-];
-
 export type RenderStyle3D = '3d' | '2d';
 
 const BEIJING = new Observer(39.9042, 116.4074, 0);
@@ -871,10 +858,6 @@ export class FurShaderSystem {
       shadow.bias = -0.0002;
     }
     this.uniforms = {
-      uDaylightTint: { value: new THREE.Color(0xffffff) },
-      uSunDirection: { value: this.sunLight.position },
-      uMoonDirection: { value: this.moonLight.position },
-      uCelestialWeights: { value: new THREE.Vector2() },
       uLayeredCoat: { value: 0 },
       uCoatSaturation: { value: 1 },
       uFur: { value: new THREE.Color('#141315') },
@@ -1089,7 +1072,6 @@ export class FurShaderSystem {
       #ifdef FUR_COLOR_BAKE
         varying vec2 vBakeUv;
       #endif
-      uniform vec3 uDaylightTint;
       uniform vec3 uFur, uLight, uDark, uPatchA, uPatchB, uPoint, uInner, uPawColor, uEarOuter, uEarTip, uArmColor, uTailBase, uTailTip;
       uniform float uStripes, uMuzzle, uBib, uCalico, uTuxedo, uPoints, uInnerAmt, uShade, uIsDarkFur, uEarOuterAmt, uEarTipAmt, uArmColorAmt, uTailBaseAmt, uTailTipAmt, uTailStripes;
       uniform int uSpotCount;
@@ -1386,8 +1368,6 @@ export class FurShaderSystem {
     const fragmentShader = `
       ${furPattern}
       varying vec3 vViewDir;
-      uniform vec3 uSunDirection, uMoonDirection;
-      uniform vec2 uCelestialWeights;
       void main() {
         vec3 col = furBaseColor(vRest);
         vec3 p = vRest;
@@ -1395,9 +1375,7 @@ export class FurShaderSystem {
         vec3 n = normalize(vFurNormal);
         vec3 v = normalize(vViewDir);
         float ndv = clamp(dot(n, v), 0.0, 1.0);
-        float sunLit = dot(n, mat3(viewMatrix) * uSunDirection);
-        float moonLit = dot(n, mat3(viewMatrix) * uMoonDirection);
-        float keyLit = sunLit * uCelestialWeights.x + moonLit * uCelestialWeights.y;
+        float keyLit = dot(n, vec3(-0.2785, 0.7361, 0.6167));
         float fillLit = dot(n, vec3(0.7510, 0.3108, 0.5827));
 
         // Keep crown-to-ear join seamlessly unified in value
@@ -1431,7 +1409,7 @@ export class FurShaderSystem {
           col *= 1.0 - uShade * 0.14 * pow(1.0 - ndv, 2.2);
         }
 
-        gl_FragColor = vec4(col * uDaylightTint, 1.0);
+        gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }
     `;
@@ -1546,7 +1524,7 @@ export class FurShaderSystem {
               return texel;
             }
           `;
-          shader.fragmentShader = layeredCoat + bodyGroom + 'uniform vec3 uDaylightTint;\nvarying vec3 vRest, vFurNormal;\nvarying float vAlong;\n'
+          shader.fragmentShader = layeredCoat + bodyGroom + 'varying vec3 vRest, vFurNormal;\nvarying float vAlong;\n'
             + 'uniform float uCoatSaturation;\n' + sampleFurTile + shader.fragmentShader
             .replace('#include <map_fragment>', `
               vec2 groomUv = vNormalMapUv;
@@ -1630,12 +1608,7 @@ export class FurShaderSystem {
     return classic;
   }
 
-  public setDaylightMinute(minute: number, instant: Date, sources = ALL_LIGHT_SOURCES, sky?: PreviewSky): void {
-    const next = DAYLIGHT.findIndex(stop => stop.minute > minute);
-    const a = DAYLIGHT[next - 1];
-    const b = DAYLIGHT[next];
-    const fraction = (minute - a.minute) / (b.minute - a.minute);
-    const t = fraction * fraction * (3 - 2 * fraction);
+  public setDaylight(instant: Date, sources = ALL_LIGHT_SOURCES, sky?: PreviewSky): void {
     const observer = sky ? new Observer(sky.latitude, sky.longitude, 0) : BEIJING;
     const sunAltitude = setCelestialDirection(this.sunLight, Body.Sun, instant, observer);
     const moonAltitude = setCelestialDirection(this.moonLight, Body.Moon, instant, observer);
@@ -1660,8 +1633,8 @@ export class FurShaderSystem {
     this.bulbReferenceGain = 2 ** autoEV;
     this.shadowsEnabled = sources.selfShadow !== false;
     this.uniforms.uCoatSaturation.value = 1 + 0.20 * highSun;
-    // A scrubbed or frozen preview must settle on the same reference exposure in one frame.
-    if (!Number.isFinite(this.exposureEV) || sky) this.exposureEV = this.targetEV;
+    // Entering fur mode and scrubbing the preview both need the correct exposure on the first frame.
+    if (!this.physicalEnabled || sky || !Number.isFinite(this.exposureEV)) this.exposureEV = this.targetEV;
     this.sunLux = sources.sun ? sun : 0;
     this.moonLux = sources.moon ? moon : 0;
     // Shadow cost tracks the direct-light contribution. Keep the dominant light at night too.
@@ -1693,7 +1666,6 @@ export class FurShaderSystem {
     if (this.skyMap && this.mappedSun.distanceToSquared(this.sunLight.position) > 0.0003) {
       this.refreshSkyMap();
     }
-    (this.uniforms.uDaylightTint.value as THREE.Color).lerpColors(a.tint, b.tint, t);
     this.appliedGain = -1;
     this.updateExposure();
   }
@@ -1711,8 +1683,6 @@ export class FurShaderSystem {
     this.sunLight.intensity = this.sunLux * gain;
     this.updateBulb();
     this.moonLight.intensity = this.moonLux * gain;
-    (this.uniforms.uCelestialWeights.value as THREE.Vector2).set(
-      this.sunLight.intensity / 2.8, this.moonLight.intensity / 2.8);
     this.reflectionIntensity = this.skyLux * gain;
     if (this.skyMap) this.partMaterials.setEnvironment(this.skyMap, this.reflectionIntensity);
     this.desktopSkyLight.value.copy(this.diffuseSky).multiplyScalar(this.reflectionIntensity);

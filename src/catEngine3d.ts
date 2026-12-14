@@ -628,12 +628,11 @@ const eyePaint = `
         return vec4(col, alpha);
       }`;
 
-function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): THREE.ShaderMaterial {
+function createEyeShaderMaterial(side: -1 | 1): THREE.ShaderMaterial {
   return withPartPaint(new THREE.ShaderMaterial({
     extensions: { derivatives: true } as unknown as THREE.ShaderMaterialParameters['extensions'],
     uniforms: {
       uSide: { value: side },
-      uDaylightTint: daylightTint,
       uScale: { value: new THREE.Vector2(0.156 / EYE_MAX_RX, 0.136 / EYE_MAX_RY) },
       uTilt: { value: side * -0.09 },
       uEyeTop: { value: new THREE.Color('#d7f346') },
@@ -669,12 +668,10 @@ function createEyeShaderMaterial(side: -1 | 1, daylightTint: THREE.IUniform): TH
     `,
     fragmentShader: `
       ${eyePaint}
-      uniform vec3 uDaylightTint;
       uniform float uIs3D;
       varying vec2 vEye;
       void main() {
-        vec4 eye = paintEye(vEye, uIs3D);
-        gl_FragColor = vec4(eye.rgb * mix(vec3(1.0), uDaylightTint, 0.48), eye.a);
+        gl_FragColor = paintEye(vEye, uIs3D);
         #include <colorspace_fragment>
       }
     `,
@@ -1849,7 +1846,6 @@ export class KuroCatEngine3D {
     this.renderer.setPixelRatio(Math.min(1.25, window.devicePixelRatio || 1));
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.syncDaylight();
 
     this.camera = new THREE.PerspectiveCamera(45, 1.35, 0.1, 100);
     this.desk = new KeyboardAndMouse3D(this.scene);
@@ -2004,7 +2000,7 @@ export class KuroCatEngine3D {
       const ly = 0.105; // headMount local -> world y = 1.665 (exact KuroCat eye line!)
 
       const eyeGeo = this.makeCurvedFacePatchGeo(lx, ly, EYE_MAX_RX, EYE_MAX_RY, 0.024, 20);
-      const eyeMat = createEyeShaderMaterial(s, this.furSystem.uniforms.uDaylightTint);
+      const eyeMat = createEyeShaderMaterial(s);
       const eyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
       eyeMesh.renderOrder = 10;
 
@@ -3204,9 +3200,9 @@ export class KuroCatEngine3D {
   }
 
   private syncDaylight(): void {
+    if (!this.renderer.shadowMap.enabled) return;
     this.furSystem.followShadowCenter(this.catRoot.position);
-    const interval = this.renderer.shadowMap.enabled && this.previewLightMinute === null ? 5000 : 60000;
-    const timestamp = this.previewSky?.timestamp ?? Math.floor(Date.now() / interval) * interval;
+    const timestamp = this.previewSky?.timestamp ?? Math.floor(Date.now() / 5000) * 5000;
     if (timestamp === this.lastLightTimestamp) {
       this.furSystem.updateExposure();
     } else {
@@ -3215,14 +3211,10 @@ export class KuroCatEngine3D {
       if (!this.previewSky && this.previewLightMinute !== null) {
         instant.setHours(Math.floor(this.previewLightMinute / 60), this.previewLightMinute % 60);
       }
-      const localMinute = this.previewLightMinute ?? instant.getHours() * 60 + instant.getMinutes();
-      this.furSystem.setDaylightMinute(localMinute, instant, this.previewLightSources, this.previewSky);
+      this.furSystem.setDaylight(instant, this.previewLightSources, this.previewSky);
     }
-    if (this.renderer.shadowMap.enabled) {
-      for (const eye of this.eyes) {
-        const uniforms = eye.mat.uniforms;
-        uniforms.uPupilWidth.value = this.furSystem.sampleEyeLighting(eye.mesh);
-      }
+    for (const eye of this.eyes) {
+      eye.mat.uniforms.uPupilWidth.value = this.furSystem.sampleEyeLighting(eye.mesh);
     }
   }
 
@@ -3674,7 +3666,16 @@ export class KuroCatEngine3D {
     const pbr = physicalFur && style === '3d';
     this.renderer.toneMapping = pbr ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     this.backdrop.material.visible = pbr;
-    this.renderer.shadowMap.enabled = pbr;
+    if (this.renderer.shadowMap.enabled !== pbr) {
+      this.renderer.shadowMap.enabled = pbr;
+      this.lastLightTimestamp = -1;
+      // Seed the environment before creating the coat and accessory materials.
+      if (pbr) {
+        this.syncDaylight();
+      } else {
+        for (const eye of this.eyes) eye.mat.uniforms.uPupilWidth.value = 1;
+      }
+    }
     const changed = this.furSystem.setPhysical(this.scene, pbr);
     if (changed) {
       this.setPartRendering(pbr);
