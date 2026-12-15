@@ -1,6 +1,22 @@
 import * as THREE from 'three';
 import { contactSoftShadows } from './contactSoftShadows';
 
+// ACES compresses bright color channels unevenly. Recover the pigment's channel
+// ratios while retaining the luminance variation from fur and corneal reflections.
+export const daylightPigment = `
+  float pigmentPeak = max3(diffuseColor.rgb);
+  float pigmentChroma = pigmentPeak - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+  float litPeak = max3(gl_FragColor.rgb);
+  float white = min(gl_FragColor.r, min(gl_FragColor.g, gl_FragColor.b));
+  float recovery = 0.76 * uHighSun * smoothstep(0.10, 0.44, pigmentChroma)
+    * smoothstep(0.04, 0.42, litPeak) * (1.0 - smoothstep(0.36, 0.86, white));
+  const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+  // Leave headroom for fiber highlights instead of clipping the dominant channel.
+  float gain = 0.92 * dot(gl_FragColor.rgb, luma) / max(dot(diffuseColor.rgb, luma), 0.0001);
+  vec3 pigment = diffuseColor.rgb * min(gain, 1.0 / max(pigmentPeak, 0.0001));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, pigment, recovery);
+`;
+
 /** Only remember meshes actually covered by wardrobe textures or custom eye colors. */
 export class WardrobeMaterials {
   private readonly overrides = new Map<THREE.Mesh, { base: THREE.Mesh['material']; custom: THREE.Material }>();
@@ -67,6 +83,8 @@ interface Variant {
 }
 
 export class PetPartMaterials {
+  constructor(private readonly highSun: THREE.IUniform<number>) {}
+
   private readonly variants = new Map<Source, Variant>();
   private readonly originals = new WeakMap<THREE.Mesh, {
     material: Source; cast: boolean; receive: boolean; depth?: THREE.Material; distance?: THREE.Material;
@@ -166,8 +184,10 @@ export class PetPartMaterials {
         shader.vertexShader = 'varying vec3 corneaNormal;\n' + shader.vertexShader.replace(
           '#include <uv_vertex>', `#include <uv_vertex>
           corneaNormal = normalMatrix * vec3((uv * 2.0 - 1.0) * 1.25, 1.0);`);
-        shader.fragmentShader = 'varying vec3 corneaNormal;\n' + shader.fragmentShader.replace(
-          '#include <clearcoat_normal_fragment_maps>', 'clearcoatNormal = normalize(corneaNormal);');
+        shader.uniforms.uHighSun = this.highSun;
+        shader.fragmentShader = 'varying vec3 corneaNormal;\nuniform float uHighSun;\n' + shader.fragmentShader
+          .replace('#include <clearcoat_normal_fragment_maps>', 'clearcoatNormal = normalize(corneaNormal);')
+          .replace('#include <tonemapping_fragment>', `#include <tonemapping_fragment>\n${daylightPigment}`);
       }
     };
     let depth: THREE.MeshDepthMaterial | undefined;

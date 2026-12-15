@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PetPartMaterials } from './petPartMaterials';
+import { daylightPigment, PetPartMaterials } from './petPartMaterials';
 import { contactSoftShadows, shadowFar, shadowHalfWidth, shadowNear } from './contactSoftShadows';
 import { Body, Equator, Horizon, Illumination, Observer } from 'astronomy-engine';
 import { FurBaseColorMap } from './furBaseColorMap';
@@ -680,7 +680,8 @@ export interface PlushFurConfig {
  * continuous one-piece mochi-pear silhouette & soft designer-vinyl studio lighting (NO KeyCat white sticker rim!).
  */
 export class FurShaderSystem {
-  private readonly partMaterials = new PetPartMaterials();
+  private readonly highSun = { value: 0 };
+  private readonly partMaterials = new PetPartMaterials(this.highSun);
 
   public setPartRendering(root: THREE.Object3D, enabled = this.physicalEnabled): void {
     this.partMaterials.setRendering(root, enabled, this.skyMap, this.reflectionIntensity);
@@ -940,7 +941,7 @@ export class FurShaderSystem {
     }
     this.uniforms = {
       uLayeredCoat: { value: 0 },
-      uCoatSaturation: { value: 1 },
+      uHighSun: this.highSun,
       uFur: { value: new THREE.Color('#141315') },
       uLight: { value: new THREE.Color('#f7f5ee') },
       uDark: { value: new THREE.Color('#141315') },
@@ -1830,7 +1831,7 @@ export class FurShaderSystem {
             }
           `;
           shader.fragmentShader = layeredCoat + bodyGroom + 'varying vec3 vRest, vFurNormal;\nvarying float vAlong;\n'
-            + 'uniform float uCoatSaturation;\n' + sampleFurTile + shader.fragmentShader
+            + 'uniform float uHighSun;\n' + sampleFurTile + shader.fragmentShader
             .replace('#include <map_fragment>', `
               vec2 groomUv = vNormalMapUv;
               float crown = 0.0;
@@ -1904,7 +1905,8 @@ export class FurShaderSystem {
             .replace('#include <tonemapping_fragment>', `
               #include <tonemapping_fragment>
               float coatLuma = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-              gl_FragColor.rgb = max(vec3(0.0), mix(vec3(coatLuma), gl_FragColor.rgb, uCoatSaturation));
+              gl_FragColor.rgb = max(vec3(0.0), mix(vec3(coatLuma), gl_FragColor.rgb, 1.0 + 0.20 * uHighSun));
+              ${daylightPigment}
             `);
         };
         return material;
@@ -2129,7 +2131,7 @@ export class FurShaderSystem {
     // Reference the portrait lamp to the adapted scene so it remains usable at night.
     this.bulbReferenceGain = 2 ** autoEV;
     this.shadowsEnabled = sources.selfShadow !== false;
-    this.uniforms.uCoatSaturation.value = 1 + 0.20 * highSun;
+    this.highSun.value = highSun;
     // Entering fur mode and scrubbing the preview both need the correct exposure on the first frame.
     if (!this.physicalEnabled || sky || !Number.isFinite(this.exposureEV)) this.exposureEV = this.targetEV;
     this.sunLux = sources.sun ? sun : 0;
